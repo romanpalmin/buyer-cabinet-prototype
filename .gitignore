@@ -18,3 +18,5 @@ JOURNAL.md
 docs/
 .claude/
 .tmp/
+
+*.tsbuildinfo
