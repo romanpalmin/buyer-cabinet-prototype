@@ -1,8 +1,8 @@
 # Buyer cabinet prototype
 
-Прототип кабинета покупателя: React + TypeScript + Vite, с простым Node-бэкендом.
+[![CI](https://github.com/romanpalmin/buyer-cabinet-prototype/actions/workflows/ci.yml/badge.svg)](https://github.com/romanpalmin/buyer-cabinet-prototype/actions/workflows/ci.yml)
 
-<!-- Бейдж CI добавляется при пуше (owner/repo станет известно тогда же). -->
+Прототип кабинета покупателя: React + TypeScript + Vite, с простым Node-бэкендом.
 
 ## Запуск
 
