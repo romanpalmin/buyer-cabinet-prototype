@@ -10,7 +10,7 @@ interface ErrorBoundaryState {
 
 /**
  * Ловит ошибку рендера (в т.ч. throw из валидации данных) и показывает
- * человеческий текст вместо белого экрана. Решение — docs/decisions.md,
+ * человеческий текст вместо белого экрана. Решение:
  * «estimatedTotalKopecks бросает при рассинхроне».
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
