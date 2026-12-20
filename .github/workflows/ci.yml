@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: Типы (tsc -b)
+        run: npx tsc -b
+
+      - name: Линт (oxlint)
+        run: npx oxlint src server
+
+      - name: Формат (prettier)
+        run: npx prettier --check src server index.html README.md
+
+      - name: Тесты (vitest)
+        run: npm test
+
+      - name: Сборка
+        run: npm run build

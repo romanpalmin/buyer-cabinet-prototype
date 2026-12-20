@@ -28,7 +28,7 @@ export interface Invoice {
 }
 
 /**
- * Дискриминированный union (решение из decisions.md, блок 3): форма полей
+ * Дискриминированный union: форма полей
  * зависит от статуса, а не «всё nullable». У MatchedItem цена и поставщик
  * гарантированы — «бесплатный товар» невыполним на уровне типов; у PendingItem
  * полей поставщика нет вовсе, а не «nullable».
@@ -136,7 +136,7 @@ function requireNonEmptyString(value: unknown, what: string): string {
 }
 
 /**
- * Валидация сырых данных (решение (А) из docs/decisions.md):
+ * Валидация сырых данных (guard строит Order из проверенных значений, не «as»):
  * «бесплатный товар», пустая заявка и расхождение итогов не проходят guard.
  * Вызывается ВНУТРИ дерева React (ValidateOrder в Root), а не на уровне
  * модуля: throw до монтирования React ErrorBoundary не ловит — на уровне

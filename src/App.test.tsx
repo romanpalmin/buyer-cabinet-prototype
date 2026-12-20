@@ -8,6 +8,7 @@ import { estimatedTotalKopecks, loadDemoOrder, loadOrder, type Order, type Order
 import { formatMoney, formatMoneyExact } from './format';
 import { deriveProcessingStage } from './orderStatus';
 import { SCENARIOS } from './scenarios';
+import { broken } from './testHelpers';
 
 const order = loadDemoOrder();
 
@@ -192,109 +193,178 @@ describe('OrderItems: позиции заявки (блок 3)', () => {
   });
 });
 
-describe('loadOrder: валидация при загрузке (решение (А) из decisions.md)', () => {
+describe('loadOrder: валидация при загрузке (guard строит Order, не «as»)', () => {
   it('matched без цены — бросает', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.items as Record<string, unknown>[])[0].unitPriceKopecks = null;
-    expect(() => loadOrder(broken)).toThrow(/цена: ожидалось положительное число/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.items as Record<string, unknown>[])[0].unitPriceKopecks = null;
+        }),
+      ),
+    ).toThrow(/цена: ожидалось положительное число/);
   });
 
   it('pending с заполненной ценой — бросает', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    const pending = (broken.items as Record<string, unknown>[]).find((i) => i.status === 'pending')!;
-    pending.unitPriceKopecks = 100;
-    expect(() => loadOrder(broken)).toThrow(/ожидает подбора/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (
+            (o.items as Record<string, unknown>[]).find((i) => i.status === 'pending')! as Record<string, unknown>
+          ).unitPriceKopecks = 100;
+        }),
+      ),
+    ).toThrow(/ожидает подбора/);
   });
 
   it('lineTotal ≠ quantity × price — бросает', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.items as Record<string, unknown>[])[0].lineTotalKopecks = 999;
-    expect(() => loadOrder(broken)).toThrow(/сумма не равна/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.items as Record<string, unknown>[])[0].lineTotalKopecks = 999;
+        }),
+      ),
+    ).toThrow(/сумма не равна/);
   });
 
   it('processedCount ≠ числу matched — бросает', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    broken.processedCount = 5;
-    expect(() => loadOrder(broken)).toThrow(/processedCount/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.processedCount = 5;
+        }),
+      ),
+    ).toThrow(/processedCount/);
   });
 
   it('totalKopecks ≠ сумме позиций — бросает', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    broken.totalKopecks = 1_000_000;
-    expect(() => loadOrder(broken)).toThrow(/итог не совпадает/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.totalKopecks = 1_000_000;
+        }),
+      ),
+    ).toThrow(/итог не совпадает/);
   });
 
   it('пустой список позиций — бросает (находка 14)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    broken.items = [];
-    expect(() => loadOrder(broken)).toThrow(/пуст или отсутствует/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.items = [];
+        }),
+      ),
+    ).toThrow(/пуст или отсутствует/);
   });
 
   it('totalCount ≠ items.length — бросает (находка 14)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    broken.totalCount = 99;
-    expect(() => loadOrder(broken)).toThrow(/totalCount/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.totalCount = 99;
+        }),
+      ),
+    ).toThrow(/totalCount/);
   });
 
   it('quantity строкой — бросает (находка 15)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.items as Record<string, unknown>[])[0].quantity = '8';
-    expect(() => loadOrder(broken)).toThrow(/количество/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.items as Record<string, unknown>[])[0].quantity = '8';
+        }),
+      ),
+    ).toThrow(/количество/);
   });
 
   it('quantity ≤ 0 — бросает (находка 15)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.items as Record<string, unknown>[])[0].quantity = 0;
-    expect(() => loadOrder(broken)).toThrow(/количество/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.items as Record<string, unknown>[])[0].quantity = 0;
+        }),
+      ),
+    ).toThrow(/количество/);
   });
 
   it('неизвестный paymentStatus — бросает (нит 19)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    broken.paymentStatus = 'garbage';
-    expect(() => loadOrder(broken)).toThrow(/статус оплаты/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.paymentStatus = 'garbage';
+        }),
+      ),
+    ).toThrow(/статус оплаты/);
   });
 
   it('дубликат id позиций — бросает (находка 31)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    const items = broken.items as Record<string, unknown>[];
-    items[1].id = items[0].id;
-    expect(() => loadOrder(broken)).toThrow(/повторяющийся id/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          const items = o.items as Record<string, unknown>[];
+          items[1].id = items[0].id;
+        }),
+      ),
+    ).toThrow(/повторяющийся id/);
   });
 
   it('дробный id — бросает (находка 32)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.items as Record<string, unknown>[])[0].id = 1.5;
-    expect(() => loadOrder(broken)).toThrow(/не целое число/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.items as Record<string, unknown>[])[0].id = 1.5;
+        }),
+      ),
+    ).toThrow(/не целое число/);
   });
 
   it('shippingEta числом у matched — бросает (нит 33)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.items as Record<string, unknown>[])[0].shippingEta = 12345;
-    expect(() => loadOrder(broken)).toThrow(/shippingEta/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.items as Record<string, unknown>[])[0].shippingEta = 12345;
+        }),
+      ),
+    ).toThrow(/shippingEta/);
   });
 
   it('invoice без url — бросает (находка 23)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    delete (broken.invoice as Record<string, unknown>).url;
-    expect(() => loadOrder(broken)).toThrow(/Счёт: url/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          delete (o.invoice as Record<string, unknown>).url;
+        }),
+      ),
+    ).toThrow(/Счёт: url/);
   });
 
   it('invoice отсутствует целиком — бросает (находка 23)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    delete broken.invoice;
-    expect(() => loadOrder(broken)).toThrow(/нет данных счёта/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          delete o.invoice;
+        }),
+      ),
+    ).toThrow(/нет данных счёта/);
   });
 
   it('payer без ИНН — бросает (находка 24)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    delete (broken.payer as Record<string, unknown>).inn;
-    expect(() => loadOrder(broken)).toThrow(/Реквизиты: inn/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          delete (o.payer as Record<string, unknown>).inn;
+        }),
+      ),
+    ).toThrow(/Реквизиты: inn/);
   });
 
   it('payer.email = undefined — бросает (находка 24)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    (broken.payer as Record<string, unknown>).email = undefined;
-    expect(() => loadOrder(broken)).toThrow(/Реквизиты: email/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.payer as Record<string, unknown>).email = undefined;
+        }),
+      ),
+    ).toThrow(/Реквизиты: email/);
   });
 
   it('валидные данные проходят и дают исходную заявку', () => {
@@ -394,12 +464,20 @@ describe('Блок 4: статусы', () => {
   });
 
   it('явный этап, противоречащий позициям, — throw (фикс 40)', () => {
-    const broken = structuredClone(order) as unknown as Record<string, unknown>;
-    broken.processingStage = 'received'; // а подобрано 9 из 10
-    expect(() => loadOrder(broken)).toThrow(/противоречит подбору/);
-    const broken2 = structuredClone(order) as unknown as Record<string, unknown>;
-    broken2.processingStage = 'ready'; // тоже при 9/10
-    expect(() => loadOrder(broken2)).toThrow(/противоречит подбору/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.processingStage = 'received';
+        }),
+      ),
+    ).toThrow(/противоречит подбору/); // а подобрано 9 из 10
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.processingStage = 'ready';
+        }),
+      ),
+    ).toThrow(/противоречит подбору/); // тоже при 9/10
   });
 });
 

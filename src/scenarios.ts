@@ -1,4 +1,4 @@
-// Демо-сценарии «просмотра состояний» (блок 4, решение (А) из decisions.md):
+// Демо-сценарии «просмотра состояний» (блок 4; обоснование — README «Статусы и переходы»):
 // проверяющий должен пощёлкать все состояния без devtools и ожидания.
 //
 // Сценарий = заявка с изменёнными полями. Базовые учебные данные валидны и
@@ -7,7 +7,7 @@
 // «плохие данные не проходят молча»).
 
 import type { MatchedItem, Order, ProcessingStageId } from './data';
-import type { StageOverride } from './orderStatus';
+import type { ProcessingState, StageOverride } from './orderStatus';
 
 export interface Scenario {
   id: string;
@@ -22,6 +22,13 @@ export interface Scenario {
    * фактам — описание честно меняется; timeline рендерит override.
    */
   stageOverride?: StageOverride;
+  /**
+   * Нит 48: ожидаемый этап (ProcessingState.current) ПОСЛЕ build —
+   * один источник правды для тестов: вместо того чтобы дублировать таблицу
+   * «сценарий → этап» в scenario-тестах, каждый сценарий несёт её сам.
+   * Проверяется в scenarios.test.tsx: deriveProcessingStage(order) === expectedStage.
+   */
+  expectedStage: ProcessingState['current'];
 }
 
 /** Все позиции подобраны: 10/10. Итог пересчитан — guard требует согласованности. */
@@ -54,24 +61,28 @@ export const SCENARIOS: Scenario[] = [
     label: 'Как сейчас',
     description: '9 из 10 позиций подобраны — идёт подбор.',
     build: (base) => base,
+    expectedStage: 'picking',
   },
   {
     id: 'all-matched',
     label: 'Всё подобрано',
     description: '10 из 10 — предложение сформировано, ждёт согласования.',
     build: allMatched,
+    expectedStage: 'offer',
   },
   {
     id: 'approval',
     label: 'Согласование',
     description: 'Покупателю предложено проверить позиции и итог.',
     build: (base) => ({ ...allMatched(base), processingStage: 'approval' as ProcessingStageId }),
+    expectedStage: 'approval',
   },
   {
     id: 'ready',
     label: 'Готов к оплате',
     description: 'Счёт сформирован — можно скачать и оплатить.',
     build: (base) => ({ ...allMatched(base), processingStage: 'ready' as ProcessingStageId }),
+    expectedStage: 'ready',
   },
   {
     id: 'paid',
@@ -87,5 +98,6 @@ export const SCENARIOS: Scenario[] = [
       stageId: 'ready',
       description: 'Счёт оплачен — заявка закрыта.',
     },
+    expectedStage: 'ready',
   },
 ];

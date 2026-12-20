@@ -3,8 +3,10 @@ import { estimatedTotalKopecks, matchedCount } from './data';
 import { formatMoney, formatMoneyExact, formatQuantity } from './format';
 import { applyTheme, toggleTheme, type Theme } from './theme';
 import { useState } from 'react';
+import { PROCESSING_STAGES, deriveProcessingStage, type ProcessingState, type StageOverride } from './orderStatus';
+import { SCENARIOS, type Scenario } from './scenarios';
 // Vite-импорт из data/ (не из src/assets/ — не держим два бинарника, находка 50).
-// Относительный URL и попадание в сборку — как в решении (Б) decisions.md.
+// Относительный URL и попадание в сборку — решение: base './' ломает абсолютные пути, public/ дал бы два бинарника.
 import invoiceUrl from '../data/invoice-demo.pdf';
 
 /** Шапка кабинета: номер заявки, кто плательщик, переключатель темы (6а). */
@@ -125,7 +127,14 @@ function MatchedItemRow({ item }: { item: MatchedItem }) {
           <span className="item__sku">арт. {item.supplierSku}</span>
         </p>
       </div>
-      <div className="item__numbers">
+      {/* Нит 51/83: числа связны для скринридера — описание блока это
+          ВСЯ строка чисел («8 шт., 2 038 ₽/шт., итого 16 304 ₽») в sr-only
+          span, а не только первый абзац. Визуально ничего не меняется. */}
+      <div className="item__numbers" aria-describedby={`item-numbers-${item.id}`}>
+        <span id={`item-numbers-${item.id}`} className="sr-only">
+          {formatQuantity(item.quantity)} {item.unit}, {formatMoney(item.unitPriceKopecks)} за {item.unit}, итого{' '}
+          {formatMoney(item.quantity * item.unitPriceKopecks)}
+        </span>
         <p className="item__qty">
           {formatQuantity(item.quantity)} {item.unit}
         </p>
@@ -141,7 +150,7 @@ function MatchedItemRow({ item }: { item: MatchedItem }) {
 
 /**
  * Pending-строка: отдельный вид, не похож на товар с ценой. Пояснение
- * «не входит в итог» — требование брифа и решение из decisions.md: без него
+ * «не входит в итог» — требование брифа; без него
  * строка выглядела бы ошибкой или бесплатной позицией.
  */
 function PendingItemRow({ item }: { item: PendingItem }) {
@@ -183,8 +192,7 @@ export function OrderItems({ order }: { order: Order }) {
 /**
  * Карточка счёта (блок 5). Скачивание — настоящая ссылка с download:
  * браузер сохраняет файл, не переходя на него. URL счёта — Vite-импорт,
- * а не invoice.url из JSON (decisions.md: base './' ломает абсолютные
- * пути). Сумма печатается formatMoneyExact — счёт всегда с копейками.
+ * а не invoice.url из JSON: base './' ломает абсолютные пути. Сумма печатается formatMoneyExact — счёт всегда с копейками.
  *
  * Фикс 49: карточка рендерится из ИСХОДНОЙ заявки (baseOrder), а не из
  * сценарной — PDF статический и всегда описывает исходную заявку
@@ -236,9 +244,6 @@ export function InvoiceCard({
 
 // ---- Блок 4: статусы ----
 
-import { PROCESSING_STAGES, deriveProcessingStage, type ProcessingState, type StageOverride } from './orderStatus';
-import { SCENARIOS, type Scenario } from './scenarios';
-
 /**
  * Таймлайн обработки: все 5 этапов, пройденные/активный/впереди.
  * Этап вычисляется из данных заявки (deriveProcessingStage) — не хранится
@@ -286,7 +291,7 @@ export function ProcessingTimeline({ order, override }: { order: Order; override
 }
 
 /**
- * «Просмотр сценариев» (решение (А) из decisions.md): проверяющий пощёлкает
+ * «Просмотр сценариев»: проверяющий пощёлкает
  * все состояния без devtools. Спрятан в <details> — по умолчанию закрыт,
  * не мешает сценарию покупателя; внутри честная пометка «демо-режим».
  * Выбор сценария поднимает состояние наверх (App) — страницу рендерит
