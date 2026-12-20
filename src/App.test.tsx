@@ -38,38 +38,38 @@ const allMatchedOrder: Order = {
 
 describe('App (блок 2: каркас страницы)', () => {
   it('показывает номер заявки и плательщика', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText(/Заявка № 853933/)).toBeInTheDocument();
     // Имя плательщика видно и в шапке, и в реквизитах — проверяем все вхождения.
     expect(screen.getAllByText(/ООО Учебный покупатель/).length).toBeGreaterThanOrEqual(1);
   });
 
   it('итог показан в рублях и равен сумме из данных (131 786 ₽)', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     // Сумма видна дважды: в сводке (formatMoney) и в счёте (formatMoneyExact,
     // блок 5) — проверяем обе.
     expect(screen.getAllByText(/131[\s\u00a0]786/).length).toBe(2);
   });
 
   it('итог помечен как предварительный с прогрессом подбора', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText(/Предварительно: подобрано 9 из 10/)).toBeInTheDocument();
   });
 
   it('реквизиты: ИНН, КПП, адрес, e-mail на месте', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText('ИНН')).toBeInTheDocument();
     expect(screen.getByText('0000000000')).toBeInTheDocument();
     expect(screen.getByText('buyer@example.com')).toBeInTheDocument();
   });
 
   it('есть бейдж «учебные данные»', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText('учебные данные')).toBeInTheDocument();
   });
 
   it('оплата показана и отличена от обработки: «не оплачено»', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText(/Оплата: не оплачено/)).toBeInTheDocument();
   });
 
@@ -88,10 +88,14 @@ describe('App (блок 2: каркас страницы)', () => {
     spy.mockRestore();
   });
 
-  it('прод-дерево Root: валидные данные → страница без экрана ошибки', () => {
+  it('прод-дерево Root: валидные данные → страница без экрана ошибки (после загрузки)', async () => {
+    // Root теперь асинхронный (блок 6): сперва экран загрузки, потом страница.
+    // findElement ждёт, пока fetchOrderWithFallback отдаст мок-фоллбэк.
     render(<Root />);
-    expect(screen.getByText(/Заявка № 853933/)).toBeInTheDocument();
+    expect(await screen.findByText(/Заявка № 853933/)).toBeInTheDocument();
     expect(screen.queryByText(/Данные заявки не отображаются/)).not.toBeInTheDocument();
+    // Фоллбэк честно помечен в футере.
+    expect(screen.getByText(/встроенный учебный мок/)).toBeInTheDocument();
   });
 
   it('прод-дерево Root на повреждённых данных показывает экран ошибки (интеграция)', () => {
@@ -129,12 +133,12 @@ describe('OrderSummary: формулировка итога в двух сост
 
 describe('OrderItems: позиции заявки (блок 3)', () => {
   it('показывает все 10 позиций', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByRole('list', { name: 'Список позиций' }).children).toHaveLength(10);
   });
 
   it('matched-строка: клиент → поставщик, SKU, количество, цена, сумма строки', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     // Позиция 1 из order.json: 8 шт. × 2038 ₽ = 16 304 ₽ (неразрывный пробел).
     expect(screen.getByText('Труба НПВХ для наружной канализации SN4 Ду110, 3 м')).toBeInTheDocument();
     expect(screen.getByText(/Труба ПВХ Sinikon DN110×3,2 SN4, 3000 мм/)).toBeInTheDocument();
@@ -153,7 +157,7 @@ describe('OrderItems: позиции заявки (блок 3)', () => {
       ...order,
       items: [{ ...item, lineTotalKopecks: 999 }, ...order.items.slice(1)],
     };
-    render(<App order={spoiled} />);
+    render(<App order={spoiled} source="mock" fetchedAt={new Date()} />);
     const items = screen.getByRole('list', { name: 'Список позиций' });
     const totals = Array.from(items.querySelectorAll('.item__total')).map((el) => el.textContent);
     expect(totals).toContain('16\u00a0304\u00a0₽'); // произведение, не 999 коп.
@@ -164,7 +168,7 @@ describe('OrderItems: позиции заявки (блок 3)', () => {
   });
 
   it('pending-позиция № 10: отдельный вид, «не входит в итог», без цены', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText('Тройник DN160/110 45°')).toBeInTheDocument();
     expect(screen.getByText(/поставщик ещё не подобран, позиция не входит в итог/)).toBeInTheDocument();
     expect(screen.getByText('ожидает подбора')).toBeInTheDocument();
@@ -174,14 +178,14 @@ describe('OrderItems: позиции заявки (блок 3)', () => {
   });
 
   it('ETA показан у matched и отсутствует у pending', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getAllByText(/Срок: 2-3 рабочих дня/).length).toBe(7);
     expect(screen.getAllByText(/Срок: 5-7 рабочих дней/).length).toBe(2);
     expect(screen.queryByText(/Срок:.*Тройник DN160/)).not.toBeInTheDocument();
   });
 
   it('сценарий 10/10: все строки matched, pending-вида нет', () => {
-    render(<App order={allMatchedOrder} />);
+    render(<App order={allMatchedOrder} source="mock" fetchedAt={new Date()} />);
     expect(document.querySelectorAll('.item--matched')).toHaveLength(10);
     expect(document.querySelectorAll('.item--pending')).toHaveLength(0);
     expect(screen.queryByText(/ожидает подбора/)).not.toBeInTheDocument();
@@ -305,7 +309,7 @@ describe('loadOrder: валидация при загрузке (решение 
 
 describe('Блок 4: статусы', () => {
   it('таймлайн показывает все 5 этапов обработки', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByRole('list', { name: 'Этапы обработки заявки' }).children).toHaveLength(5);
     // Названия из PROCESSING_STAGES видны (этап «Готов к оплате» встречается
     // и в кнопке сценария — проверяем таймлайн по роли).
@@ -316,7 +320,7 @@ describe('Блок 4: статусы', () => {
   });
 
   it('при 9 из 10 текущий этап — «Подбор товаров», этап «сейчас» на нём', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
     const current = Array.from(steps).find((li) => li.className.includes('--current'));
     expect(current).not.toBeUndefined();
@@ -325,7 +329,7 @@ describe('Блок 4: статусы', () => {
   });
 
   it('обработка и оплата различены: «Оплата: не оплачено» вне таймлайна', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     // Оплата — отдельная строка сводки, не этап таймлайна.
     expect(screen.getByText(/Оплата: не оплачено/)).toBeInTheDocument();
     const timeline = screen.getByRole('list', { name: 'Этапы обработки заявки' });
@@ -336,7 +340,7 @@ describe('Блок 4: статусы', () => {
 
   it('сценарий «Оплачено»: оплата «оплачено», ready завершён без «сейчас» (фикс 39)', async () => {
     const user = (await import('@testing-library/user-event')).default.setup();
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     // Открыть details, нажать кнопку сценария.
     await user.click(screen.getByText('Просмотр сценариев'));
     await user.click(screen.getByRole('button', { name: 'Оплачено' }));
@@ -354,7 +358,7 @@ describe('Блок 4: статусы', () => {
 
   it('сценарий «Согласование»: этап из явного processingStage, не из позиций', async () => {
     const user = (await import('@testing-library/user-event')).default.setup();
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     await user.click(screen.getByText('Просмотр сценариев'));
     await user.click(screen.getByRole('button', { name: 'Согласование' }));
     const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
@@ -366,7 +370,7 @@ describe('Блок 4: статусы', () => {
 
   it('сценарий «Всё подобрано»: 10/10, pending-вида нет, итог вырос', async () => {
     const user = (await import('@testing-library/user-event')).default.setup();
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     await user.click(screen.getByText('Просмотр сценариев'));
     await user.click(screen.getByRole('button', { name: 'Всё подобрано' }));
     expect(screen.getByText(/Все 10 позиций подобраны/)).toBeInTheDocument();
@@ -422,7 +426,7 @@ describe('orderStatus: deriveProcessingStage (блок 4)', () => {
 
 describe('Блок 5: счёт', () => {
   it('карточка счёта: номер, сумма с копейками, статус', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText('DEMO-853933')).toBeInTheDocument();
     // Сумма счёта печатается с копейками (formatMoneyExact): 131 786,00 ₽.
     // Сверяем именно dd с суммой — в карточке есть и dd с номером.
@@ -435,7 +439,7 @@ describe('Блок 5: счёт', () => {
 
   it('фикс 49: в сценарии «Оплачено» карточка показывает сумму и статус ИСХОДНОЙ заявки — как в PDF', async () => {
     const user = (await import('@testing-library/user-event')).default.setup();
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     await user.click(screen.getByText('Просмотр сценариев'));
     await user.click(screen.getByRole('button', { name: 'Оплачено' }));
     // Сводка (сценарная) показывает «оплачено», карточка счёта — «ожидает
@@ -452,7 +456,7 @@ describe('Блок 5: счёт', () => {
 
   it('фикс 49: в сценарии «Всё подобрано» сумма счёта не растёт, пометка демо видна', async () => {
     const user = (await import('@testing-library/user-event')).default.setup();
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     await user.click(screen.getByText('Просмотр сценариев'));
     await user.click(screen.getByRole('button', { name: 'Всё подобрано' }));
     // Сводка выросла до 133 606, счёт остался 131 786,00.
@@ -464,12 +468,12 @@ describe('Блок 5: счёт', () => {
   });
 
   it('в исходном сценарии пометки демо у счёта нет', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.queryByText(/Счёт выписан по исходной заявке/)).toBeNull();
   });
 
   it('кнопка «Скачать счёт (PDF)» — ссылка с download и учебным именем файла', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     const link = screen.getByRole('link', { name: 'Скачать счёт (PDF)' });
     // URL — Vite-импорт: в тестовом окружении это путь ассета, не JSON-URL.
     expect(link.getAttribute('href')).not.toBe('/materials/invoice-demo.pdf');
@@ -488,14 +492,14 @@ describe('Блок 5: счёт', () => {
   });
 
   it('учебная пометка счёта видна', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText('Учебный счёт. Не для реальных платежей.')).toBeInTheDocument();
   });
 });
 
 describe('Блок 5: a11y (ниты 36/45)', () => {
   it('текущий этап таймлайна помечен aria-current="step" (нит 45)', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
     const marked = Array.from(steps).filter((li) => li.getAttribute('aria-current') === 'step');
     expect(marked).toHaveLength(1);
@@ -504,7 +508,7 @@ describe('Блок 5: a11y (ниты 36/45)', () => {
 
   it('в сценарии «Оплачено» aria-current нет ни у одного этапа', async () => {
     const user = (await import('@testing-library/user-event')).default.setup();
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     await user.click(screen.getByText('Просмотр сценариев'));
     await user.click(screen.getByRole('button', { name: 'Оплачено' }));
     const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
@@ -512,7 +516,7 @@ describe('Блок 5: a11y (ниты 36/45)', () => {
   });
 
   it('каждая строка позиции именована aria-labelledby (нит 36)', () => {
-    render(<App order={order} />);
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
     const rows = document.querySelectorAll('.order-items__list > li');
     expect(rows).toHaveLength(10);
     for (const row of rows) {
