@@ -1,0 +1,179 @@
+/* Кабинет покупателя — прототип. Mobile-first, без UI-библиотек. */
+
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --text: #1a1d21;
+  --text-muted: #6b7280;
+  --accent: #1f6feb;
+  --border: #e2e5ea;
+  --training-bg: #fef3c7;
+  --training-text: #92400e;
+  --radius: 10px;
+  --space: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171a;
+    --surface: #1e2226;
+    --text: #e8eaed;
+    --text-muted: #9aa2ad;
+    --border: #33383e;
+    --accent: #5c9dff;
+    --training-bg: #4a3a10;
+    --training-text: #fde68a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    16px/1.5 -apple-system,
+    'Segoe UI',
+    Roboto,
+    Arial,
+    sans-serif;
+}
+
+/* ---- Шапка ---- */
+
+.order-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: var(--space) calc(var(--space) * 1.25);
+}
+
+.order-header__label {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.order-header h1 {
+  margin: 4px 0;
+  font-size: 22px;
+  line-height: 1.25;
+}
+
+.order-header__payer {
+  margin: 0;
+  font-size: 15px;
+}
+
+.badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  vertical-align: middle;
+}
+
+.badge--training {
+  background: var(--training-bg);
+  color: var(--training-text);
+}
+
+/* ---- Компоновка ---- */
+
+.layout {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: var(--space) calc(var(--space) * 1.25) calc(var(--space) * 2);
+  display: grid;
+  gap: var(--space);
+}
+
+section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: calc(var(--space) * 1.1) calc(var(--space) * 1.25);
+}
+
+section h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+
+/* ---- Итог ---- */
+
+.order-summary__total {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.order-summary__note {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.order-summary__payment {
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+
+/* ---- Реквизиты ---- */
+
+.payer-details__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.payer-details__list > div {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 12px;
+}
+
+.payer-details dt {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.payer-details dd {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.payer-details__note {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* ---- Экран ошибки ---- */
+
+.error-screen {
+  max-width: 560px;
+  margin: 15vh auto;
+  padding: 0 16px;
+  text-align: center;
+}
+
+.error-screen__details {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+@media (min-width: 640px) {
+  .order-header h1 {
+    font-size: 26px;
+  }
+
+  .order-summary__total {
+    font-size: 40px;
+  }
+}

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { estimatedTotalKopecks, matchedCount, order, type OrderItem } from './data';
+import { estimatedTotalKopecks, loadDemoOrder, matchedCount, type OrderItem } from './data';
+
+const order = loadDemoOrder();
 
 // Контрольные числа из брифа задания: итог по оценённым позициям 131 786 ₽,
 // 9 из 10 позиций подобраны. Тест падает, если данные изменятся или сломается
