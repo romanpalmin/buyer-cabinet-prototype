@@ -8,9 +8,13 @@
 // учебная), статусы не меняет (демо-сценарии живут на фронте) и не
 // присылает stageOverride (нит 47) и адрес счёта (нит 54: фронту адрес
 // даёт Vite-импорт, не данные).
+//
+// Находка 95: app экспортируется, listen — только при прямом запуске
+// (`tsx server/index.ts`), поэтому Vitest может поднимать app на
+// случайном порту через supertest-подобный подход, не занимая 3110.
 
 import express from 'express';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import { loadOrder } from '../src/data';
@@ -18,8 +22,8 @@ import { loadOrder } from '../src/data';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const orderPath = path.join(here, '..', 'data', 'order.json');
 
-const app = express();
-const PORT = Number(process.env.PORT ?? 3110);
+export const app = express();
+export const PORT = Number(process.env.PORT ?? 3110);
 
 app.use((_req, res, next) => {
   res.setHeader('X-Order-Source', 'api');
@@ -38,6 +42,11 @@ app.get('/api/order', (_req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`[server] API на http://localhost:${PORT}/api/order`);
-});
+// Нит 114: сравнение через pathToFileURL — кодирует путь (пробелы, #,
+// кириллица), ручной `file://${path}` на них ломался.
+const isMain = process.argv[1] ? pathToFileURL(process.argv[1]).href === import.meta.url : false;
+if (isMain) {
+  app.listen(PORT, () => {
+    console.log(`[server] API на http://localhost:${PORT}/api/order`);
+  });
+}
