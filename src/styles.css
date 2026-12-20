@@ -177,3 +177,106 @@ section h2 {
     font-size: 40px;
   }
 }
+
+/* ---- Позиции заявки (блок 3) ---- */
+
+.order-items h2 {
+  font-size: 17px;
+  margin: 0 0 10px;
+}
+
+.order-items__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.item {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.item__client-name {
+  margin: 0;
+  font-weight: 600;
+  /* Длинные названия: перенос по словам, не горизонтальный скролл */
+  overflow-wrap: anywhere;
+}
+
+.item__supplier {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.item__arrow {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.item__sku {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.item__numbers {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 14px;
+}
+
+.item__qty {
+  margin: 0;
+  font-weight: 600;
+}
+
+.item__price {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.item__total {
+  margin: 0 0 0 auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.item__eta {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Pending — другой вид: пунктирная рамка, приглушённые тона, статус вместо цены */
+.item--pending {
+  border-style: dashed;
+  background: transparent;
+}
+
+.item__pending-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.item__pending-status {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}

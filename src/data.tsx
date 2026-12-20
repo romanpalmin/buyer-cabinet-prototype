@@ -27,22 +27,40 @@ export interface Invoice {
   note?: string;
 }
 
-export interface OrderItem {
+/**
+ * Дискриминированный union (решение из decisions.md, блок 3): форма полей
+ * зависит от статуса, а не «всё nullable». У MatchedItem цена и поставщик
+ * гарантированы — «бесплатный товар» невыполним на уровне типов; у PendingItem
+ * полей поставщика нет вовсе, а не «nullable».
+ * loadOrder не приводит JSON через as, а строит эти объекты — guard и
+ * типизация одним проходом.
+ */
+export interface MatchedItem {
   id: number;
   /** Как позиция названа в заявке покупателя */
   clientName: string;
-  /** Подобранный товар поставщика; null, пока подбор не выполнен */
-  supplierName: string | null;
-  supplierSku: string | null;
+  /** Подобранный товар поставщика */
+  supplierName: string;
+  supplierSku: string;
   quantity: number;
   unit: string;
   /** Копейки (целые), не рубли — избегаем дробей в деньгах */
-  unitPriceKopecks: number | null;
-  lineTotalKopecks: number | null;
+  unitPriceKopecks: number;
+  lineTotalKopecks: number;
   /** Человекочитаемый срок отгрузки; null, если неизвестен */
   shippingEta: string | null;
-  status: ItemStatus;
+  status: 'matched';
 }
+
+export interface PendingItem {
+  id: number;
+  clientName: string;
+  quantity: number;
+  unit: string;
+  status: 'pending';
+}
+
+export type OrderItem = MatchedItem | PendingItem;
 
 export interface Order {
   number: string;
@@ -110,78 +128,135 @@ function requireNonEmptyString(value: unknown, what: string): string {
  * Вызывается ВНУТРИ дерева React (ValidateOrder в Root), а не на уровне
  * модуля: throw до монтирования React ErrorBoundary не ловит — на уровне
  * модуля страница оставалась бы пустой (находка ревьюера блока 2, итерация 2).
+ *
+ * Не приводит JSON через as, а СТРОИТ Order из проверенных значений:
+ * дискриминированный union (MatchedItem/PendingItem) гарантирован формой,
+ * с которой построен, — тип и guard одним проходом.
  */
 export function loadOrder(raw: unknown): Order {
   if (!isRecord(raw)) throw new Error('Заявка: ожидается объект');
-  if (typeof raw.number !== 'string' || !raw.number) throw new Error('Заявка: нет номера');
+  const number = requireNonEmptyString(raw.number, 'Заявка: номер');
   if (raw.paymentStatus !== 'paid' && raw.paymentStatus !== 'unpaid') {
     throw new Error(`Заявка: неизвестный статус оплаты ${String(raw.paymentStatus)}`);
   }
+  const paymentStatus: Order['paymentStatus'] = raw.paymentStatus;
+  const currency = requireNonEmptyString(raw.currency, 'Заявка: валюта'); // нит 29
   const items = raw.items;
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error('Заявка: список позиций пуст или отсутствует');
   }
+  const orderItems: OrderItem[] = [];
+  const seenIds = new Set<number>();
   for (const it of items as unknown[]) {
     if (!isRecord(it)) throw new Error('Заявка: позиция не объект');
-    const id = typeof it.id === 'number' ? it.id : '?';
-    if (typeof it.clientName !== 'string' || !it.clientName) {
-      throw new Error(`Позиция ${id}: нет названия`);
-    }
-    requireFiniteNumber(it.quantity, `Позиция ${id}: количество`);
-    if (typeof it.unit !== 'string' || !it.unit) throw new Error(`Позиция ${id}: нет единицы измерения`);
+    const id = requireFiniteNumber(it.id, 'Позиция: id');
+    // id — целое и уникальное: по нему строится key в списке позиций.
+    // Дубликат дал бы React молча схлопнуть строки, дробный — «1.5» в key.
+    if (!Number.isInteger(id)) throw new Error(`Позиция ${id}: id — не целое число`);
+    if (seenIds.has(id)) throw new Error(`Позиция ${id}: повторяющийся id`);
+    seenIds.add(id);
+    const clientName = requireNonEmptyString(it.clientName, `Позиция ${id}: название`);
+    const quantity = requireFiniteNumber(it.quantity, `Позиция ${id}: количество`);
+    const unit = requireNonEmptyString(it.unit, `Позиция ${id}: единица измерения`);
     if (it.status === 'matched') {
-      for (const field of ['supplierName', 'supplierSku', 'unitPriceKopecks', 'lineTotalKopecks'] as const) {
-        if (it[field] == null) {
-          throw new Error(`Позиция ${id} в статусе matched, но без ${field} — данные заявки некорректны`);
-        }
-      }
-      requireFiniteNumber(it.unitPriceKopecks, `Позиция ${id}: цена`);
-      requireFiniteNumber(it.lineTotalKopecks, `Позиция ${id}: сумма`);
-      const qty = it.quantity as number;
-      const price = it.unitPriceKopecks as number;
-      if (it.lineTotalKopecks !== qty * price) {
+      const supplierName = requireNonEmptyString(it.supplierName, `Позиция ${id}: поставщик`);
+      const supplierSku = requireNonEmptyString(it.supplierSku, `Позиция ${id}: SKU`);
+      const unitPriceKopecks = requireFiniteNumber(it.unitPriceKopecks, `Позиция ${id}: цена`);
+      const lineTotalKopecks = requireFiniteNumber(it.lineTotalKopecks, `Позиция ${id}: сумма`);
+      if (lineTotalKopecks !== quantity * unitPriceKopecks) {
         throw new Error(`Позиция ${id}: сумма не равна количеству × цене — данные заявки некорректны`);
       }
+      // shippingEta — необязательное: пустая строка/null → null (не «undefined-дыра»).
+      // Не-строка (число и т.п.) — бросает: молча превратить в «срока нет» нельзя (нит 33).
+      if (it.shippingEta != null && typeof it.shippingEta !== 'string') {
+        throw new Error(`Позиция ${id}: shippingEta — не строка`);
+      }
+      const eta = typeof it.shippingEta === 'string' && it.shippingEta ? it.shippingEta : null;
+      orderItems.push({
+        id,
+        clientName,
+        supplierName,
+        supplierSku,
+        quantity,
+        unit,
+        unitPriceKopecks,
+        lineTotalKopecks,
+        shippingEta: eta,
+        status: 'matched',
+      });
     } else if (it.status === 'pending') {
-      for (const field of ['supplierName', 'supplierSku', 'unitPriceKopecks', 'lineTotalKopecks'] as const) {
+      // У pending полей поставщика нет вовсе: лишние данные — тоже рассинхрон,
+      // «ожидает подбора, но с ценой» прошедший бы раньше «as Order».
+      for (const field of [
+        'supplierName',
+        'supplierSku',
+        'unitPriceKopecks',
+        'lineTotalKopecks',
+        'shippingEta',
+      ] as const) {
         if (it[field] != null) {
           throw new Error(`Позиция ${id} ожидает подбора, но заполнено ${field} — данные заявки некорректны`);
         }
       }
+      orderItems.push({ id, clientName, quantity, unit, status: 'pending' });
     } else {
       throw new Error(`Позиция ${id}: неизвестный статус ${String(it.status)}`);
     }
   }
-  const order = raw as unknown as Order;
-  if (order.totalCount !== order.items.length) {
+  const totalCount = requireFiniteNumber(raw.totalCount, 'Заявка: totalCount');
+  if (totalCount !== orderItems.length) {
     throw new Error('Заявка: totalCount не совпадает с числом позиций');
   }
-  if (order.processedCount !== matchedCount(order.items)) {
+  const processedCount = requireFiniteNumber(raw.processedCount, 'Заявка: processedCount');
+  if (processedCount !== matchedCount(orderItems)) {
     throw new Error('Заявка: processedCount не совпадает с числом подобранных позиций');
   }
-  requireFiniteNumber(order.totalKopecks, 'Заявка: итог');
-  if (order.totalKopecks !== estimatedTotalKopecks(order.items)) {
+  const totalKopecks = requireFiniteNumber(raw.totalKopecks, 'Заявка: итог');
+  if (totalKopecks !== estimatedTotalKopecks(orderItems)) {
     throw new Error('Заявка: итог не совпадает с суммой оценённых позиций');
   }
-  if (!isRecord(raw.payer) || typeof raw.payer.name !== 'string' || !raw.payer.name) {
-    throw new Error('Заявка: нет реквизитов плательщика');
-  }
+  if (!isRecord(raw.payer)) throw new Error('Заявка: нет реквизитов плательщика');
+  const payer = raw.payer;
+  const payerName = requireNonEmptyString(payer.name, 'Реквизиты: name');
   // Реквизиты целиком (находка 24): PayerDetails показывает каждое поле —
   // undefined молча превратился бы в пустую строку «ИНН: » на экране.
+  const inn = requireNonEmptyString(payer.inn, 'Реквизиты: inn');
+  const kpp = requireNonEmptyString(payer.kpp, 'Реквизиты: kpp');
+  const address = requireNonEmptyString(payer.address, 'Реквизиты: address');
+  const email = requireNonEmptyString(payer.email, 'Реквизиты: email');
+  if (typeof payer.isFictional !== 'boolean') throw new Error('Реквизиты: isFictional — не boolean');
+  const payerBuilt: Payer = {
+    name: payerName,
+    inn,
+    kpp,
+    address,
+    email,
+    isFictional: payer.isFictional,
+    ...(typeof payer.note === 'string' && payer.note ? { note: payer.note } : {}),
+  };
   if (!isRecord(raw.invoice)) throw new Error('Заявка: нет данных счёта');
-  for (const field of ['number', 'filename', 'url'] as const) {
-    requireNonEmptyString(raw.invoice[field], `Счёт: ${field}`);
-  }
-  if (typeof raw.invoice.isTraining !== 'boolean') {
-    throw new Error('Счёт: isTraining — не boolean');
-  }
-  for (const field of ['inn', 'kpp', 'address', 'email'] as const) {
-    requireNonEmptyString(raw.payer[field], `Реквизиты: ${field}`);
-  }
-  if (typeof raw.payer.isFictional !== 'boolean') {
-    throw new Error('Реквизиты: isFictional — не boolean');
-  }
-  return order;
+  const invoiceNumber = requireNonEmptyString(raw.invoice.number, 'Счёт: number');
+  const invoiceFilename = requireNonEmptyString(raw.invoice.filename, 'Счёт: filename');
+  const invoiceUrl = requireNonEmptyString(raw.invoice.url, 'Счёт: url');
+  if (typeof raw.invoice.isTraining !== 'boolean') throw new Error('Счёт: isTraining — не boolean');
+  const invoiceBuilt: Invoice = {
+    number: invoiceNumber,
+    filename: invoiceFilename,
+    url: invoiceUrl,
+    isTraining: raw.invoice.isTraining,
+    ...(typeof raw.invoice.note === 'string' && raw.invoice.note ? { note: raw.invoice.note } : {}),
+  };
+  return {
+    number,
+    paymentStatus,
+    processedCount,
+    totalCount,
+    currency,
+    totalKopecks,
+    payer: payerBuilt,
+    invoice: invoiceBuilt,
+    items: orderItems,
+  };
 }
 
 /**

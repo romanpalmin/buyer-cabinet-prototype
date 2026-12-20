@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { estimatedTotalKopecks, loadDemoOrder, matchedCount, type OrderItem } from './data';
+import {
+  estimatedTotalKopecks,
+  loadDemoOrder,
+  loadOrder,
+  matchedCount,
+  type MatchedItem,
+  type OrderItem,
+} from './data';
 
 const order = loadDemoOrder();
 
@@ -22,15 +29,18 @@ describe('учебная заявка', () => {
     expect(order.totalKopecks).toBe(estimatedTotalKopecks(order.items));
   });
 
-  it('pending-позиция не имеет цены и поставщика', () => {
+  it('pending-позиция — PendingItem без полей поставщика (union, блок 3)', () => {
     const pending = order.items.filter((it) => it.status === 'pending');
     expect(pending).toHaveLength(1);
     for (const it of pending) {
-      expect(it.supplierName).toBeNull();
-      expect(it.supplierSku).toBeNull();
-      expect(it.unitPriceKopecks).toBeNull();
-      expect(it.lineTotalKopecks).toBeNull();
-      expect(it.shippingEta).toBeNull();
+      // Сужение по дискриминанту: у PendingItem этих полей нет вовсе (union),
+      // а не «nullable». Ключ `'supplierName' in it` — false, поле отсутствует.
+      if (it.status !== 'pending') throw new Error('сужение не сработало');
+      expect('supplierName' in it).toBe(false);
+      expect('supplierSku' in it).toBe(false);
+      expect('unitPriceKopecks' in it).toBe(false);
+      expect('lineTotalKopecks' in it).toBe(false);
+      expect('shippingEta' in it).toBe(false);
     }
   });
 
@@ -42,16 +52,23 @@ describe('учебная заявка', () => {
   });
 
   it('у matched-позиций заполнены поставщик, цена и сумма', () => {
-    for (const it of order.items.filter((i) => i.status === 'matched')) {
+    for (const it of order.items.filter((i): i is MatchedItem => i.status === 'matched')) {
       expect(it.supplierName).toBeTruthy();
       expect(it.supplierSku).toBeTruthy();
       expect(it.unitPriceKopecks).toBeGreaterThan(0);
-      expect(it.lineTotalKopecks).toBe(it.quantity * it.unitPriceKopecks!);
+      expect(it.lineTotalKopecks).toBe(it.quantity * it.unitPriceKopecks);
     }
   });
 
   it('estimatedTotal бросает, если у matched-позиции нет цены', () => {
-    const broken: OrderItem[] = [{ ...order.items[0], unitPriceKopecks: null, lineTotalKopecks: null }];
+    const matched = order.items[0] as MatchedItem;
+    const broken: OrderItem[] = [{ ...matched, unitPriceKopecks: undefined as unknown as number }];
     expect(() => estimatedTotalKopecks(broken)).toThrow(/без цены/);
+  });
+
+  it('валюта валидируется: пустая — бросает (нит 29)', () => {
+    const broken = structuredClone(order) as unknown as Record<string, unknown>;
+    broken.currency = '';
+    expect(() => loadOrder(broken)).toThrow(/валюта/);
   });
 });

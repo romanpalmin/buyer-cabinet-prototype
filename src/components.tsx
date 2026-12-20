@@ -1,6 +1,6 @@
-import type { Order } from './data';
+import type { MatchedItem, Order, OrderItem, PendingItem } from './data';
 import { estimatedTotalKopecks, matchedCount } from './data';
-import { formatMoney } from './format';
+import { formatMoney, formatQuantity } from './format';
 
 /** Шапка кабинета: номер заявки и кто плательщик. */
 export function OrderHeader({ number, payer }: { number: string; payer: Order['payer'] }) {
@@ -70,6 +70,76 @@ export function OrderSummary({ order }: { order: Order }) {
           : `Предварительно: подобрано ${processedCount} из ${totalCount} позиций, итог может измениться — ждём остаток подбора.`}
       </p>
       <p className="order-summary__payment">Оплата: {order.paymentStatus === 'paid' ? 'оплачено' : 'не оплачено'}</p>
+    </section>
+  );
+}
+
+/**
+ * Строка позиции. Дискриминированный union (блок 3): сужение по it.status —
+ * TS сам гарантирует, что у matched есть цена/поставщик, у pending их нет.
+ * Компонент НЕ читает lineTotalKopecks как истину — сумма строки считается
+ * quantity × unitPriceKopecks (одно место правды, как в OrderSummary).
+ */
+function MatchedItemRow({ item }: { item: MatchedItem }) {
+  return (
+    <li className="item item--matched">
+      <div className="item__names">
+        <p className="item__client-name">{item.clientName}</p>
+        <p className="item__supplier">
+          <span className="item__arrow" aria-hidden="true">
+            →
+          </span>{' '}
+          {item.supplierName}
+          <span className="item__sku">арт. {item.supplierSku}</span>
+        </p>
+      </div>
+      <div className="item__numbers">
+        <p className="item__qty">
+          {formatQuantity(item.quantity)} {item.unit}
+        </p>
+        <p className="item__price">
+          {formatMoney(item.unitPriceKopecks)} / {item.unit}
+        </p>
+        <p className="item__total">{formatMoney(item.quantity * item.unitPriceKopecks)}</p>
+      </div>
+      {item.shippingEta && <p className="item__eta">Срок: {item.shippingEta}</p>}
+    </li>
+  );
+}
+
+/**
+ * Pending-строка: отдельный вид, не похож на товар с ценой. Пояснение
+ * «не входит в итог» — требование брифа и решение из decisions.md: без него
+ * строка выглядела бы ошибкой или бесплатной позицией.
+ */
+function PendingItemRow({ item }: { item: PendingItem }) {
+  return (
+    <li className="item item--pending">
+      <div className="item__names">
+        <p className="item__client-name">{item.clientName}</p>
+        <p className="item__pending-note">
+          {formatQuantity(item.quantity)} {item.unit} — поставщик ещё не подобран, позиция не входит в итог.
+        </p>
+      </div>
+      <p className="item__pending-status">ожидает подбора</p>
+    </li>
+  );
+}
+
+/** Список позиций заявки: клиент vs поставщик, цены, ETA, pending-вид. */
+export function OrderItems({ order }: { order: Order }) {
+  return (
+    <section className="order-items" aria-label="Позиции заявки">
+      <h2>Позиции</h2>
+      <ul className="order-items__list" aria-label="Список позиций">
+        {order.items.map((item: OrderItem) =>
+          item.status === 'matched' ? (
+            <MatchedItemRow key={item.id} item={item} />
+          ) : (
+            <PendingItemRow key={item.id} item={item} />
+          ),
+        )}
+      </ul>
     </section>
   );
 }

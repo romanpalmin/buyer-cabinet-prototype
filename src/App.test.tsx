@@ -4,7 +4,8 @@ import { App } from './App';
 import { ErrorBoundary } from './ErrorBoundary';
 import { OrderSummary } from './components';
 import { Root, RootTree } from './Root';
-import { estimatedTotalKopecks, loadDemoOrder, loadOrder, type Order } from './data';
+import { estimatedTotalKopecks, loadDemoOrder, loadOrder, type Order, type OrderItem } from './data';
+import { formatMoney } from './format';
 
 const order = loadDemoOrder();
 
@@ -12,14 +13,25 @@ const order = loadDemoOrder();
 const allMatchedOrder: Order = {
   ...order,
   processedCount: order.totalCount,
-  items: order.items.map((it) => ({
-    ...it,
-    status: 'matched' as const,
-    supplierName: it.supplierName ?? 'Тройник DN160/110 45° (подобран)',
-    supplierSku: it.supplierSku ?? 'DEMO-010',
-    unitPriceKopecks: it.unitPriceKopecks ?? 45_500,
-    lineTotalKopecks: it.lineTotalKopecks ?? (it.unitPriceKopecks ?? 45_500) * it.quantity,
-  })),
+  items: order.items.map((it): OrderItem => {
+    if (it.status === 'pending') {
+      // Pending «подобрали»: union требует полную форму MatchedItem —
+      // цена и поставщик появляются одновременно со статусом.
+      return {
+        id: it.id,
+        clientName: it.clientName,
+        supplierName: 'Тройник DN160/110 45° (подобран)',
+        supplierSku: 'DEMO-010',
+        quantity: it.quantity,
+        unit: it.unit,
+        unitPriceKopecks: 45_500,
+        lineTotalKopecks: it.quantity * 45_500,
+        shippingEta: '2-3 рабочих дня после оплаты',
+        status: 'matched',
+      };
+    }
+    return it;
+  }),
 };
 
 describe('App (блок 2: каркас страницы)', () => {
@@ -90,7 +102,7 @@ describe('App (блок 2: каркас страницы)', () => {
     };
     render(<RootTree raw={() => loadOrder(broken)} />);
     expect(screen.getByText(/Данные заявки не отображаются/)).toBeInTheDocument();
-    expect(screen.getByText(/без unitPriceKopecks/)).toBeInTheDocument();
+    expect(screen.getByText(/цена: ожидалось положительное число/)).toBeInTheDocument();
     spy.mockRestore();
   });
 });
@@ -111,11 +123,72 @@ describe('OrderSummary: формулировка итога в двух сост
   });
 });
 
+describe('OrderItems: позиции заявки (блок 3)', () => {
+  it('показывает все 10 позиций', () => {
+    render(<App order={order} />);
+    expect(screen.getByRole('list', { name: 'Список позиций' }).children).toHaveLength(10);
+  });
+
+  it('matched-строка: клиент → поставщик, SKU, количество, цена, сумма строки', () => {
+    render(<App order={order} />);
+    // Позиция 1 из order.json: 8 шт. × 2038 ₽ = 16 304 ₽ (неразрывный пробел).
+    expect(screen.getByText('Труба НПВХ для наружной канализации SN4 Ду110, 3 м')).toBeInTheDocument();
+    expect(screen.getByText(/Труба ПВХ Sinikon DN110×3,2 SN4, 3000 мм/)).toBeInTheDocument();
+    expect(screen.getByText('арт. DEMO-001')).toBeInTheDocument();
+    expect(screen.getByText('16 304 ₽')).toBeInTheDocument();
+  });
+
+  it('сумма строки считается quantity × unitPriceKopecks, не читается из JSON', () => {
+    // Мутационная проверка: lineTotalKopecks JSON отличается от произведения —
+    // страница обязана показать ПРОИЗВЕДЕНИЕ (одно место правды), не JSON.
+    // (Такие данные не проходят guard при загрузке, поэтому рендерим напрямую
+    // через App с вручную собранной заявкой — эта проверка именно UI.)
+    const item = order.items[0];
+    if (item.status !== 'matched') throw new Error('позиция 1 — matched');
+    const spoiled: Order = {
+      ...order,
+      items: [{ ...item, lineTotalKopecks: 999 }, ...order.items.slice(1)],
+    };
+    render(<App order={spoiled} />);
+    const items = screen.getByRole('list', { name: 'Список позиций' });
+    const totals = Array.from(items.querySelectorAll('.item__total')).map((el) => el.textContent);
+    expect(totals).toContain('16\u00a0304\u00a0₽'); // произведение, не 999 коп.
+    // Отрицательная проверка по реальному formatMoney(999) = «9,99 ₽» (NBSP перед ₽) —
+    // иначе not.toContain над строкой, которой в DOM никогда не бывает, мёртвый (находка 30).
+    expect(totals).not.toContain(formatMoney(999));
+    expect(totals).toHaveLength(9); // только у matched есть сумма
+  });
+
+  it('pending-позиция № 10: отдельный вид, «не входит в итог», без цены', () => {
+    render(<App order={order} />);
+    expect(screen.getByText('Тройник DN160/110 45°')).toBeInTheDocument();
+    expect(screen.getByText(/поставщик ещё не подобран, позиция не входит в итог/)).toBeInTheDocument();
+    expect(screen.getByText('ожидает подбора')).toBeInTheDocument();
+    // У pending нет суммы строки и цены — элементов .item__total/.item--matched ровно 9.
+    expect(document.querySelectorAll('.item--matched')).toHaveLength(9);
+    expect(document.querySelectorAll('.item--pending')).toHaveLength(1);
+  });
+
+  it('ETA показан у matched и отсутствует у pending', () => {
+    render(<App order={order} />);
+    expect(screen.getAllByText(/Срок: 2-3 рабочих дня/).length).toBe(7);
+    expect(screen.getAllByText(/Срок: 5-7 рабочих дней/).length).toBe(2);
+    expect(screen.queryByText(/Срок:.*Тройник DN160/)).not.toBeInTheDocument();
+  });
+
+  it('сценарий 10/10: все строки matched, pending-вида нет', () => {
+    render(<App order={allMatchedOrder} />);
+    expect(document.querySelectorAll('.item--matched')).toHaveLength(10);
+    expect(document.querySelectorAll('.item--pending')).toHaveLength(0);
+    expect(screen.queryByText(/ожидает подбора/)).not.toBeInTheDocument();
+  });
+});
+
 describe('loadOrder: валидация при загрузке (решение (А) из decisions.md)', () => {
   it('matched без цены — бросает', () => {
     const broken = structuredClone(order) as unknown as Record<string, unknown>;
     (broken.items as Record<string, unknown>[])[0].unitPriceKopecks = null;
-    expect(() => loadOrder(broken)).toThrow(/unitPriceKopecks/);
+    expect(() => loadOrder(broken)).toThrow(/цена: ожидалось положительное число/);
   });
 
   it('pending с заполненной ценой — бросает', () => {
@@ -171,6 +244,25 @@ describe('loadOrder: валидация при загрузке (решение 
     const broken = structuredClone(order) as unknown as Record<string, unknown>;
     broken.paymentStatus = 'garbage';
     expect(() => loadOrder(broken)).toThrow(/статус оплаты/);
+  });
+
+  it('дубликат id позиций — бросает (находка 31)', () => {
+    const broken = structuredClone(order) as unknown as Record<string, unknown>;
+    const items = broken.items as Record<string, unknown>[];
+    items[1].id = items[0].id;
+    expect(() => loadOrder(broken)).toThrow(/повторяющийся id/);
+  });
+
+  it('дробный id — бросает (находка 32)', () => {
+    const broken = structuredClone(order) as unknown as Record<string, unknown>;
+    (broken.items as Record<string, unknown>[])[0].id = 1.5;
+    expect(() => loadOrder(broken)).toThrow(/не целое число/);
+  });
+
+  it('shippingEta числом у matched — бросает (нит 33)', () => {
+    const broken = structuredClone(order) as unknown as Record<string, unknown>;
+    (broken.items as Record<string, unknown>[])[0].shippingEta = 12345;
+    expect(() => loadOrder(broken)).toThrow(/shippingEta/);
   });
 
   it('invoice без url — бросает (находка 23)', () => {
