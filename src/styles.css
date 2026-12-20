@@ -87,7 +87,9 @@ section,
 }
 
 /* Нит 51/83: визуально скрытый текст для скринридеров (описание чисел
-   позиции). Не display:none — скринридер его читает. */
+   позиции). Не display:none — скринридер его читает.
+   Нит 102: user-select: none — при копировании строки позиции дубликат
+   чисел из sr-only не попадает в буфер обмена. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -98,6 +100,7 @@ section,
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+  user-select: none;
 }
 
 body {
@@ -649,7 +652,12 @@ summary:focus-visible {
   color: var(--accent);
 }
 
-.scenario-picker__btn--active {
+/* Находка 105: hover и --active имеют равную специфичность — «позднее по
+   файлу» (hover) побеждал и делал текст активной кнопки цветом её фона
+   (пустая синяя пилюля при наведении). Явное правило для hover на активной
+   кнопке возвращает контрастный текст. */
+.scenario-picker__btn--active,
+.scenario-picker__btn--active:hover {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-contrast, #fff);
