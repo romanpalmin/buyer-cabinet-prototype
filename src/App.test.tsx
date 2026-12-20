@@ -380,12 +380,12 @@ describe('loadOrder: валидация при загрузке (guard стро�
 describe('Блок 4: статусы', () => {
   it('таймлайн показывает все 5 этапов обработки', () => {
     render(<App order={order} source="mock" fetchedAt={new Date()} />);
-    expect(screen.getByRole('list', { name: 'Этапы обработки заявки' }).children).toHaveLength(5);
-    // Названия из PROCESSING_STAGES видны (этап «Готов к оплате» встречается
-    // и в кнопке сценария — проверяем таймлайн по роли).
-    expect(screen.getByText('Заявка получена')).toBeInTheDocument();
-    expect(screen.getByText('Подбор товаров')).toBeInTheDocument();
     const timeline = screen.getByRole('list', { name: 'Этапы обработки заявки' });
+    expect(timeline.children).toHaveLength(5);
+    // Названия из PROCESSING_STAGES видны. После находки 93 «Заявка получена»
+    // есть и в кнопке сценария — проверяем таймлайн по его scope, не getByText.
+    expect(timeline.textContent).toContain('Заявка получена');
+    expect(timeline.textContent).toContain('Подбор товаров');
     expect(timeline.textContent).toContain('Готов к оплате');
   });
 
@@ -455,11 +455,10 @@ describe('Блок 4: статусы', () => {
       const built = structuredClone(s.build(order));
       // Валидна (guard не бросает)…
       const loaded = loadOrder(built);
-      // …и согласована: этап из данных совпадает с ожиданием сценария.
+      // …и согласована: этап из данных совпадает с ожиданием сценария
+      // (expectedStage — один источник правды, нит 48).
       const stage = deriveProcessingStage(loaded.processedCount, loaded.totalCount, loaded.processingStage);
-      expect(stage.current).toBe(
-        s.id === 'current' ? 'picking' : s.id === 'all-matched' ? 'offer' : s.id === 'approval' ? 'approval' : 'ready',
-      );
+      expect(stage.current).toBe(s.expectedStage);
     }
   });
 
@@ -499,6 +498,135 @@ describe('orderStatus: deriveProcessingStage (блок 4)', () => {
   });
   it('неизвестный явный этап — бросает', () => {
     expect(() => deriveProcessingStage(9, 10, 'garbage' as never)).toThrow(/неизвестный этап/);
+  });
+});
+
+describe('Финальная приёмка: 92–94', () => {
+  it('находка 92: сводка на этапе offer говорит «итог согласовывается»', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Всё подобрано' }));
+    expect(screen.getByText(/итог согласовывается/)).toBeInTheDocument();
+  });
+
+  it('находка 92: сводка на этапе approval зовёт покупателя проверять', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Согласование' }));
+    expect(screen.getByText(/проверьте состав и итог/)).toBeInTheDocument();
+  });
+
+  it('находка 92: сводка на этапе ready говорит «итог согласован»', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Готов к оплате' }));
+    expect(screen.getByText(/итог согласован\./)).toBeInTheDocument();
+  });
+
+  it('находка 93: сценарий «Заявка получена» — 0/10, этап received, все позиции pending', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} source="mock" fetchedAt={new Date()} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Заявка получена' }));
+    expect(screen.getByText(/Подобрано 0 из 10 позиций, итог появится после подбора/)).toBeInTheDocument();
+    expect(document.querySelectorAll('.item--pending')).toHaveLength(10);
+    const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
+    const current = Array.from(steps).find((li) => li.className.includes('--current'));
+    expect(current!.textContent).toContain('Заявка получена');
+  });
+
+  it('находка 94: дробные копейки в цене — guard бросает', () => {
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          const item = (o.items as Array<Record<string, unknown>>)[0];
+          item.unitPriceKopecks = 2038.5;
+          item.lineTotalKopecks = (item.quantity as number) * 2038.5;
+          o.totalKopecks = (o.totalKopecks as number) - (item.lineTotalKopecks as number) + 9 * 2038.5;
+        }),
+      ),
+    ).toThrow(/целые копейки/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.totalKopecks = 131_786.5;
+        }),
+      ),
+    ).toThrow(/целые копейки/);
+  });
+
+  it('находка 94/нит 110б: дробная цена ловится и при целом итоге (цена 0.5 коп., строка quantity×0.5 — целая)', () => {
+    // Без этого теста цена 0.5 коп. проходила бы: строка и итог целые
+    // (quantity первой позиции 8 → строка 4 коп.), отказ давала бы только
+    // «итог не совпадает» — по другой причине.
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          const item = (o.items as Array<Record<string, unknown>>)[0];
+          item.unitPriceKopecks = 0.5;
+          item.lineTotalKopecks = (item.quantity as number) * 0.5; // 8 × 0.5 = 4 — целое
+          o.totalKopecks = (o.totalKopecks as number) - (item.lineTotalKopecks as number) + 1;
+        }),
+      ),
+    ).toThrow(/целые копейки/);
+  });
+
+  it('нит 110а: дробное количество — guard бросает (единицы прототипа штучные)', () => {
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          const item = (o.items as Array<Record<string, unknown>>)[0];
+          item.quantity = 1.5;
+          item.lineTotalKopecks = 1.5 * (item.unitPriceKopecks as number);
+          // итог пересобрать: сумма строк
+          o.totalKopecks = (o.items as Array<Record<string, unknown>>).reduce(
+            (s: number, x: Record<string, unknown>) =>
+              s + (x.status === 'matched' ? (x.lineTotalKopecks as number) : 0),
+            0,
+          );
+        }),
+      ),
+    ).toThrow(/количество — целое/);
+  });
+
+  it('находка 95: isFictional/isTraining — не-boolean не проходит guard', () => {
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.payer as Record<string, unknown>).isFictional = 'yes';
+        }),
+      ),
+    ).toThrow(/isFictional/);
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.invoice as Record<string, unknown>).isTraining = 1;
+        }),
+      ),
+    ).toThrow(/isTraining/);
+  });
+
+  it('находка 99: валюта не RUB — guard бросает (форматтеры печатают только ₽)', () => {
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          o.currency = 'USD';
+        }),
+      ),
+    ).toThrow(/только валюта RUB/);
+  });
+
+  it('находка 100: email без @ — guard бросает', () => {
+    expect(() =>
+      loadOrder(
+        broken((o) => {
+          (o.payer as Record<string, unknown>).email = 'иванов';
+        }),
+      ),
+    ).toThrow(/email не похож/);
   });
 });
 
@@ -572,6 +700,34 @@ describe('Блок 5: счёт', () => {
   it('учебная пометка счёта видна', () => {
     render(<App order={order} source="mock" fetchedAt={new Date()} />);
     expect(screen.getByText('Учебный счёт. Не для реальных платежей.')).toBeInTheDocument();
+  });
+
+  it('находка 91: baseOrder, отличающийся от встроенной заявки, включает пометку о ревизии PDF', () => {
+    // API-ревизия новее встроенной: позиция подобрана, сумма другая.
+    const apiOrder = loadOrder(
+      broken((o) => {
+        o.processedCount = 10;
+        o.totalKopecks = 133_606_00;
+        const items = o.items as Array<Record<string, unknown>>;
+        const last = items[items.length - 1];
+        last.status = 'matched';
+        last.supplierName = 'Тройник ПВХ DN160/110, 45°';
+        last.supplierSku = 'DEMO-010';
+        last.unitPriceKopecks = 45_500;
+        last.lineTotalKopecks = (last.quantity as number) * 45_500;
+        last.shippingEta = null;
+      }),
+    );
+    render(<App order={apiOrder} source="api" fetchedAt={new Date()} />);
+    // Нит 112: текст без внутренних терминов («встроенная ревизия») — тот же,
+    // что в демо-сценариях.
+    expect(screen.getByText(/Счёт выписан по исходной заявке/)).toBeInTheDocument();
+    expect(screen.getByText(/сумма в файле может не совпадать/)).toBeInTheDocument();
+  });
+
+  it('находка 91: baseOrder, совпадающий с встроенной, пометки о ревизии не даёт', () => {
+    render(<App order={order} source="api" fetchedAt={new Date()} />);
+    expect(screen.queryByText(/Счёт выписан по исходной заявке/)).not.toBeInTheDocument();
   });
 });
 

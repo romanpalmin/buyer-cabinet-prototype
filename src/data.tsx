@@ -1,8 +1,9 @@
 // Типы учебной заявки и слой загрузки данных.
-// Данные приходят из order.json (учебная заявка). Сейчас источник — статический
-// импорт; к блоку с бэкендом добавится ApiOrderSource с фоллбэком на мок.
-// processingNote из order.json сознательно не включён в Order: это инструкция
-// брифа («статусы продумайте сами»), а не данные, которые видит покупатель.
+// Данные приходят из order.json (учебная заявка). Источники — блок 6:
+// API-ответ или статический мок (orderSource.ts), фронт переключается
+// фоллбэком. processingNote из order.json сознательно не включён в Order:
+// это инструкция брифа («статусы продумайте сами»), а не данные, которые
+// видит покупатель.
 
 import type { ReactNode } from 'react';
 import rawOrder from '../data/order.json';
@@ -88,8 +89,10 @@ export interface Order {
 }
 
 /**
- * Источник данных заявки. Сейчас реализован только мок; API-реализация
- * появится вместе с бэкендом, фронт переключится без изменения UI-кода.
+ * Источник данных заявки. Реализован мок (loadDemoOrder) и API-ответ
+ * (fetchOrderWithFallback в orderSource.ts). Интерфейс остаётся точкой
+ * расширения: новая реализация (вживую из ERP) встала бы сюда без правки
+ * UI-кода.
  */
 export interface OrderSource {
   load(): Promise<Order>;
@@ -128,11 +131,51 @@ function requireFiniteNumber(value: unknown, what: string): number {
   return value;
 }
 
+/**
+ * Находка 94: копейки — ЦЕЛЫЕ по определению (деньги без дробей). 2038.5
+ * проходит requireFiniteNumber, а форматтер молча округляет до «20,39 ₽» —
+ * цена на экране расходится с суммой строки (2038.5 × N). Хелпер с
+ * Number.isInteger отсекает дробь на границе данных.
+ */
+function requireKopecks(value: unknown, what: string): number {
+  const n = requireFiniteNumber(value, what);
+  if (!Number.isInteger(n)) {
+    throw new Error(`${what}: ожидались целые копейки, получено ${n}`);
+  }
+  return n;
+}
+
+/**
+ * Неотрицательное число (в отличие от requireFiniteNumber — 0 допустим).
+ * Находка 93: processedCount/totalKopecks у свежей заявки равны 0 (получена,
+ * подбор не начат) — это валидное состояние, а не битые данные; старый guard
+ * с «> 0» делал первый этап жизненного цикла недостижимым.
+ */
+function requireNonNegativeNumber(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    const shown = typeof value === 'number' ? String(value) : (JSON.stringify(value) ?? String(value));
+    throw new Error(`${what}: ожидалось неотрицательное число, получено ${shown}`);
+  }
+  return value;
+}
+
 function requireNonEmptyString(value: unknown, what: string): string {
   if (typeof value !== 'string' || !value) {
     throw new Error(`${what}: ожидалась непустая строка, получено ${JSON.stringify(value) ?? String(value)}`);
   }
   return value;
+}
+
+/**
+ * Копейки: неотрицательное И целое (находки 93+94 вместе). totalKopecks
+ * у свежей заявки равен 0 (валидно, 93), но дробным быть не может (94).
+ */
+function requireNonNegativeKopecks(value: unknown, what: string): number {
+  const n = requireNonNegativeNumber(value, what);
+  if (!Number.isInteger(n)) {
+    throw new Error(`${what}: ожидались целые копейки, получено ${n}`);
+  }
+  return n;
 }
 
 /**
@@ -154,6 +197,12 @@ export function loadOrder(raw: unknown): Order {
   }
   const paymentStatus: Order['paymentStatus'] = raw.paymentStatus;
   const currency = requireNonEmptyString(raw.currency, 'Заявка: валюта'); // нит 29
+  // Нит 99: форматтеры (formatMoney/formatMoneyExact) жёстко печатают ₽ —
+  // «USD» прошёл бы guard, а на экране выглядел бы рублями. Мультивалютность
+  // прототип не заявляет: честное ограничение вместо мёртвой гибкости.
+  if (currency !== 'RUB') {
+    throw new Error(`Заявка: поддерживается только валюта RUB, получено ${currency}`);
+  }
   // Явный этап обработки: если есть — только из известного набора (блок 4).
   // Согласованность с позициями (received⇒0, picking⇒частично, остальное⇒все)
   // проверит deriveProcessingStage ниже, после подсчёта подобранных (фикс 40).
@@ -178,13 +227,19 @@ export function loadOrder(raw: unknown): Order {
     if (seenIds.has(id)) throw new Error(`Позиция ${id}: повторяющийся id`);
     seenIds.add(id);
     const clientName = requireNonEmptyString(it.clientName, `Позиция ${id}: название`);
+    // Нит 110а: количество — целое. Все единицы в данных прототипа — «шт.»;
+    // дробные quantity (1.5 м) — метраж/вес, прототип их не заявляет.
+    // Честное ограничение вместо мёртвой гибкости (как RUB в ните 99).
     const quantity = requireFiniteNumber(it.quantity, `Позиция ${id}: количество`);
+    if (!Number.isInteger(quantity)) {
+      throw new Error(`Позиция ${id}: количество — целое число (единицы прототипа штучные), получено ${quantity}`);
+    }
     const unit = requireNonEmptyString(it.unit, `Позиция ${id}: единица измерения`);
     if (it.status === 'matched') {
       const supplierName = requireNonEmptyString(it.supplierName, `Позиция ${id}: поставщик`);
       const supplierSku = requireNonEmptyString(it.supplierSku, `Позиция ${id}: SKU`);
-      const unitPriceKopecks = requireFiniteNumber(it.unitPriceKopecks, `Позиция ${id}: цена`);
-      const lineTotalKopecks = requireFiniteNumber(it.lineTotalKopecks, `Позиция ${id}: сумма`);
+      const unitPriceKopecks = requireKopecks(it.unitPriceKopecks, `Позиция ${id}: цена`);
+      const lineTotalKopecks = requireKopecks(it.lineTotalKopecks, `Позиция ${id}: сумма`);
       if (lineTotalKopecks !== quantity * unitPriceKopecks) {
         throw new Error(`Позиция ${id}: сумма не равна количеству × цене — данные заявки некорректны`);
       }
@@ -229,7 +284,7 @@ export function loadOrder(raw: unknown): Order {
   if (totalCount !== orderItems.length) {
     throw new Error('Заявка: totalCount не совпадает с числом позиций');
   }
-  const processedCount = requireFiniteNumber(raw.processedCount, 'Заявка: processedCount');
+  const processedCount = requireNonNegativeNumber(raw.processedCount, 'Заявка: processedCount');
   if (processedCount !== matchedCount(orderItems)) {
     throw new Error('Заявка: processedCount не совпадает с числом подобранных позиций');
   }
@@ -238,7 +293,14 @@ export function loadOrder(raw: unknown): Order {
   if (raw.processingStage !== undefined) {
     deriveProcessingStage(processedCount, totalCount, raw.processingStage as Order['processingStage']);
   }
-  const totalKopecks = requireFiniteNumber(raw.totalKopecks, 'Заявка: итог');
+  const totalKopecks = requireNonNegativeKopecks(raw.totalKopecks, 'Заявка: итог');
+  // Нит 111: сегодня недостижима — «итог не совпадает» (ниже) отказывает
+  // раньше при любом расхождении. Оставлена как защита от будущих правок
+  // порядка проверок: если кросс-чек уберут, «итог 0 при подобранных»
+  // не должен пройти молча.
+  if (totalKopecks === 0 && processedCount > 0) {
+    throw new Error('Заявка: итог 0 при наличии подобранных позиций — данные некорректны');
+  }
   if (totalKopecks !== estimatedTotalKopecks(orderItems)) {
     throw new Error('Заявка: итог не совпадает с суммой оценённых позиций');
   }
@@ -251,6 +313,12 @@ export function loadOrder(raw: unknown): Order {
   const kpp = requireNonEmptyString(payer.kpp, 'Реквизиты: kpp');
   const address = requireNonEmptyString(payer.address, 'Реквизиты: address');
   const email = requireNonEmptyString(payer.email, 'Реквизиты: email');
+  // Нит 100: минимальная проверка формы — «X@Y.что-то». Полная валидация
+  // email по RFC не нужна прототипу; цель — не показать «Иванов» в поле,
+  // куда уходят уведомления о заявке.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error(`Реквизиты: email не похож на адрес — ${email}`);
+  }
   if (typeof payer.isFictional !== 'boolean') throw new Error('Реквизиты: isFictional — не boolean');
   const payerBuilt: Payer = {
     name: payerName,

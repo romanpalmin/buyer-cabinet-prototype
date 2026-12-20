@@ -64,6 +64,27 @@ export const SCENARIOS: Scenario[] = [
     expectedStage: 'picking',
   },
   {
+    // Находка 93: первый этап жизненного цикла раньше был недостижим — guard
+    // требовал processedCount > 0. Свежая заявка (0 подобранных, итог 0)
+    // валидна; этот сценарий её показывает.
+    id: 'received',
+    label: 'Заявка получена',
+    description: '0 из 10 — зарегистрирована, подбор ещё не начат.',
+    build: (base) => ({
+      ...base,
+      processedCount: 0,
+      totalKopecks: 0,
+      items: base.items.map((it) => ({
+        id: it.id,
+        clientName: it.clientName,
+        quantity: it.quantity,
+        unit: it.unit,
+        status: 'pending' as const,
+      })),
+    }),
+    expectedStage: 'received',
+  },
+  {
     id: 'all-matched',
     label: 'Всё подобрано',
     description: '10 из 10 — предложение сформировано, ждёт согласования.',
