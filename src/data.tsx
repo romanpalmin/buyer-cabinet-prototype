@@ -6,8 +6,8 @@
 
 import type { ReactNode } from 'react';
 import rawOrder from '../data/order.json';
-
-export type ItemStatus = 'matched' | 'pending';
+import { deriveProcessingStage } from './orderStatus';
+import type { ProcessingStageId } from './orderStatus';
 
 export interface Payer {
   name: string;
@@ -62,6 +62,17 @@ export interface PendingItem {
 
 export type OrderItem = MatchedItem | PendingItem;
 
+/**
+ * Явный этап обработки (блок 4). Необязательный: в учебных данных его нет —
+ * тогда этап выводится из позиций (deriveProcessingStage). Демо-сценарии и
+ * будущий бэкенд ставят его явно. Живёт в данных, а не в UI-состоянии:
+ * статус — часть заявки, а не состояние вкладки браузера.
+ *
+ * Тип — из orderStatus.ts (фикс 42: один источник, не два независимых union;
+ * цикла импортов нет — orderStatus не импортирует data).
+ */
+export type { ProcessingStageId } from './orderStatus';
+
 export interface Order {
   number: string;
   paymentStatus: 'unpaid' | 'paid';
@@ -69,6 +80,8 @@ export interface Order {
   totalCount: number;
   currency: string;
   totalKopecks: number;
+  /** Этап обработки; отсутствует → выводится из processedCount/totalCount */
+  processingStage?: ProcessingStageId;
   payer: Payer;
   invoice: Invoice;
   items: OrderItem[];
@@ -141,6 +154,15 @@ export function loadOrder(raw: unknown): Order {
   }
   const paymentStatus: Order['paymentStatus'] = raw.paymentStatus;
   const currency = requireNonEmptyString(raw.currency, 'Заявка: валюта'); // нит 29
+  // Явный этап обработки: если есть — только из известного набора (блок 4).
+  // Согласованность с позициями (received⇒0, picking⇒частично, остальное⇒все)
+  // проверит deriveProcessingStage ниже, после подсчёта подобранных (фикс 40).
+  if (
+    raw.processingStage !== undefined &&
+    !['received', 'picking', 'offer', 'approval', 'ready'].includes(raw.processingStage as string)
+  ) {
+    throw new Error(`Заявка: неизвестный этап обработки ${String(raw.processingStage)}`);
+  }
   const items = raw.items;
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error('Заявка: список позиций пуст или отсутствует');
@@ -211,6 +233,11 @@ export function loadOrder(raw: unknown): Order {
   if (processedCount !== matchedCount(orderItems)) {
     throw new Error('Заявка: processedCount не совпадает с числом подобранных позиций');
   }
+  // Согласованность явного этапа с позициями (фикс 40): этап, который врёт
+  // списку позиций рядом («received» при 9 подобранных), не проходит guard.
+  if (raw.processingStage !== undefined) {
+    deriveProcessingStage(processedCount, totalCount, raw.processingStage as Order['processingStage']);
+  }
   const totalKopecks = requireFiniteNumber(raw.totalKopecks, 'Заявка: итог');
   if (totalKopecks !== estimatedTotalKopecks(orderItems)) {
     throw new Error('Заявка: итог не совпадает с суммой оценённых позиций');
@@ -252,6 +279,7 @@ export function loadOrder(raw: unknown): Order {
     processedCount,
     totalCount,
     currency,
+    ...(raw.processingStage !== undefined ? { processingStage: raw.processingStage as Order['processingStage'] } : {}),
     totalKopecks,
     payer: payerBuilt,
     invoice: invoiceBuilt,
