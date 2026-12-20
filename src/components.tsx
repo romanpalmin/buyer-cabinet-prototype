@@ -1,5 +1,5 @@
 import type { MatchedItem, Order, OrderItem, PendingItem } from './data';
-import { estimatedTotalKopecks, matchedCount } from './data';
+import { estimatedTotalKopecks, loadDemoOrder, matchedCount } from './data';
 import { formatMoney, formatMoneyExact, formatQuantity } from './format';
 import { applyTheme, toggleTheme, type Theme } from './theme';
 import { useState } from 'react';
@@ -84,23 +84,36 @@ export function PayerDetails({ payer }: { payer: Order['payer'] }) {
  * Сводка по заявке: предварительный итог и прогресс подбора.
  * Формулировка «предварительно» и «может измениться» — требование брифа:
  * итог не должен выглядеть финальным, пока есть неподобранные позиции.
- * Когда подобраны все позиции, фраза меняется: «итог согласовывается» —
- * финальность решает блок 4 (статусы), здесь — честное промежуточное слово.
  * Сумма считается из позиций хелпером, а не читается из JSON (одно место
  * правды); totalKopecks JSON используется только в тестах как кросс-чек.
+ *
+ * Находка 92: текст под суммой зависит от ЭТАПА, а не только от подбора.
+ * «итог согласовывается» честен на offer (подбор окончен, слово за нами),
+ * но на approval/ready врёт: на approval согласует ПОКУПАТЕЛЬ, на ready
+ * всё уже согласовано и счёт выписан. Формулировки по этапу:
+ *   received/picking — «предварительно…», offer — «итог согласовывается»,
+ *   approval — «проверьте и подтвердите», ready — «итог согласован».
  */
 export function OrderSummary({ order }: { order: Order }) {
   const processedCount = matchedCount(order.items);
   const totalCount = order.items.length;
   const allMatched = processedCount === totalCount;
+  const stage = deriveProcessingStage(processedCount, totalCount, order.processingStage).current;
+  // Нит 113: при нуле подобранных «ждём остаток» не подходит — остатка нет,
+  // подбор не начинался.
+  const note = !allMatched
+    ? processedCount === 0
+      ? `Подобрано 0 из ${totalCount} позиций, итог появится после подбора.`
+      : `Предварительно: подобрано ${processedCount} из ${totalCount} позиций, итог может измениться — ждём остаток подбора.`
+    : stage === 'offer'
+      ? `Все ${totalCount} позиций подобраны, итог согласовывается.`
+      : stage === 'approval'
+        ? `Все ${totalCount} позиций подобраны — проверьте состав и итог, нужны ваши замечания, если что-то не так.`
+        : `Все ${totalCount} позиций подобраны, итог согласован.`;
   return (
     <section className="order-summary" aria-label="Итог заявки">
       <p className="order-summary__total">{formatMoney(estimatedTotalKopecks(order.items))}</p>
-      <p className="order-summary__note">
-        {allMatched
-          ? `Все ${totalCount} позиций подобраны, итог согласовывается.`
-          : `Предварительно: подобрано ${processedCount} из ${totalCount} позиций, итог может измениться — ждём остаток подбора.`}
-      </p>
+      <p className="order-summary__note">{note}</p>
       <p className="order-summary__payment">Оплата: {order.paymentStatus === 'paid' ? 'оплачено' : 'не оплачено'}</p>
     </section>
   );
@@ -199,6 +212,12 @@ export function OrderItems({ order }: { order: Order }) {
  * (131 786,00 руб., «не оплачено»). Сумма/статус из сценарной заявки
  * расходились бы со скачанным файлом в 4 сценариях из 5. В не-текущих
  * сценариях — явная пометка, что счёт по исходной заявке.
+ *
+ * Находка 91: PDF встроен в бандл и описывает ВСТРОЕННУЮ заявку, а
+ * baseOrder может прийти с API и отличаться от неё (ревизия новее —
+ * позиция подобрана, сумма изменилась). Тогда «Сумма» из baseOrder и
+ * файл расходятся. Проверяем сравнением с loadDemoOrder() — встроенной
+ * заявкой; расходится → пометка, что сумма в файле может отличаться.
  */
 export function InvoiceCard({
   invoice,
@@ -210,6 +229,13 @@ export function InvoiceCard({
   baseOrder: Order;
 }) {
   const isCurrent = order === baseOrder;
+  // Сверка с встроенной заявкой — по числу подобранных позиций и итогу:
+  // этих двух полей достаточно, чтобы отличить ревизию (у учебных данных
+  // они меняются вместе). Сравнение целейком (JSON.stringify) хрупче:
+  // порядок полей в ответе API не гарантирован.
+  const bundled = loadDemoOrder();
+  const matchesBundled =
+    baseOrder.totalKopecks === bundled.totalKopecks && baseOrder.processedCount === bundled.processedCount;
   return (
     <section className="invoice-card" aria-label="Счёт на оплату">
       <h2>Счёт</h2>
@@ -235,6 +261,11 @@ export function InvoiceCard({
           Счёт выписан по исходной заявке — демо-сценарий показывает другое состояние, сумма и статус счёта не меняются.
         </p>
       )}
+      {!matchesBundled && (
+        <p className="invoice-card__demo-note">
+          Счёт выписан по исходной заявке — сумма в файле может не совпадать с показанной.
+        </p>
+      )}
       {invoice.isTraining && (
         <p className="invoice-card__note">{invoice.note ?? 'Учебный счёт. Не для реальных платежей.'}</p>
       )}
@@ -257,8 +288,10 @@ export function InvoiceCard({
 export function ProcessingTimeline({ order, override }: { order: Order; override?: StageOverride }) {
   const state: ProcessingState = deriveProcessingStage(order.processedCount, order.totalCount, order.processingStage);
   return (
-    <section className="timeline" aria-label="Этапы обработки заявки">
+    <section className="timeline">
       <h2>Что происходит с заявкой</h2>
+      {/* Нит 103: имя «Этапы обработки заявки» одно — на списке (по нему
+          стучатся тесты и скринридеры), section безымянный контейнер. */}
       <ol className="timeline__list" aria-label="Этапы обработки заявки">
         {PROCESSING_STAGES.map((stage, i) => {
           const overridden = override?.stageId === stage.id;
