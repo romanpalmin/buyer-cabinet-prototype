@@ -9,7 +9,6 @@ coverage/
 !.vscode/extensions.json
 .env
 .env.*
-!.env.example
 
 # Рабочие материалы — не для публичного репозитория
 CLAUDE.md
