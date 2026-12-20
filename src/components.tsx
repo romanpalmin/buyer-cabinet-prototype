@@ -1,16 +1,43 @@
 import type { MatchedItem, Order, OrderItem, PendingItem } from './data';
 import { estimatedTotalKopecks, matchedCount } from './data';
 import { formatMoney, formatMoneyExact, formatQuantity } from './format';
+import { applyTheme, toggleTheme, type Theme } from './theme';
+import { useState } from 'react';
 // Vite-импорт из data/ (не из src/assets/ — не держим два бинарника, находка 50).
 // Относительный URL и попадание в сборку — как в решении (Б) decisions.md.
 import invoiceUrl from '../data/invoice-demo.pdf';
 
-/** Шапка кабинета: номер заявки и кто плательщик. */
+/** Шапка кабинета: номер заявки, кто плательщик, переключатель темы (6а). */
 export function OrderHeader({ number, payer }: { number: string; payer: Order['payer'] }) {
+  // Фикс 68: источник правды для кнопки — data-theme на <html>, а не
+  // getInitialTheme (localStorage). В приватном режиме запись Storage падает:
+  // data-theme выставлен инлайн-скриптом/applyTheme и ВЕРЕН, а localStorage
+  // пуст — getInitialTheme вернул бы системную тему, и кнопка показывала бы
+  // не ту тему, что страница, до клика. Читается только при монтировании
+  // (кнопка не следит за внешними сменами data-theme — их нет в проде).
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+  );
   return (
     <header className="order-header">
       <p className="order-header__label">Заявка № {number}</p>
-      <h1>Кабинет покупателя</h1>
+      <div className="order-header__row">
+        <h1>Кабинет покупателя</h1>
+        <button
+          type="button"
+          className="theme-toggle"
+          aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
+          aria-pressed={theme === 'dark'}
+          title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+          onClick={() => {
+            const next = toggleTheme(theme);
+            applyTheme(next);
+            setTheme(next);
+          }}
+        >
+          {theme === 'dark' ? '☀' : '☾'}
+        </button>
+      </div>
       <p className="order-header__payer">
         Покупатель: {payer.name}
         {payer.isFictional && <span className="badge badge--training">учебные данные</span>}
