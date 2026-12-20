@@ -1,6 +1,9 @@
 import type { MatchedItem, Order, OrderItem, PendingItem } from './data';
 import { estimatedTotalKopecks, matchedCount } from './data';
-import { formatMoney, formatQuantity } from './format';
+import { formatMoney, formatMoneyExact, formatQuantity } from './format';
+// Vite-импорт из data/ (не из src/assets/ — не держим два бинарника, находка 50).
+// Относительный URL и попадание в сборку — как в решении (Б) decisions.md.
+import invoiceUrl from '../data/invoice-demo.pdf';
 
 /** Шапка кабинета: номер заявки и кто плательщик. */
 export function OrderHeader({ number, payer }: { number: string; payer: Order['payer'] }) {
@@ -82,9 +85,11 @@ export function OrderSummary({ order }: { order: Order }) {
  */
 function MatchedItemRow({ item }: { item: MatchedItem }) {
   return (
-    <li className="item item--matched">
+    <li className="item item--matched" aria-labelledby={`item-name-${item.id}`}>
       <div className="item__names">
-        <p className="item__client-name">{item.clientName}</p>
+        <p className="item__client-name" id={`item-name-${item.id}`}>
+          {item.clientName}
+        </p>
         <p className="item__supplier">
           <span className="item__arrow" aria-hidden="true">
             →
@@ -114,9 +119,11 @@ function MatchedItemRow({ item }: { item: MatchedItem }) {
  */
 function PendingItemRow({ item }: { item: PendingItem }) {
   return (
-    <li className="item item--pending">
+    <li className="item item--pending" aria-labelledby={`item-name-${item.id}`}>
       <div className="item__names">
-        <p className="item__client-name">{item.clientName}</p>
+        <p className="item__client-name" id={`item-name-${item.id}`}>
+          {item.clientName}
+        </p>
         <p className="item__pending-note">
           {formatQuantity(item.quantity)} {item.unit} — поставщик ещё не подобран, позиция не входит в итог.
         </p>
@@ -126,7 +133,9 @@ function PendingItemRow({ item }: { item: PendingItem }) {
   );
 }
 
-/** Список позиций заявки: клиент vs поставщик, цены, ETA, pending-вид. */
+/** Список позиций заявки: клиент vs поставщик, цены, ETA, pending-вид.
+ * a11y (нит 36): каждая строка именуется aria-labelledby — скринридер
+ * читает «позиция: <название>», а не «элемент списка 3 из 10». */
 export function OrderItems({ order }: { order: Order }) {
   return (
     <section className="order-items" aria-label="Позиции заявки">
@@ -141,5 +150,144 @@ export function OrderItems({ order }: { order: Order }) {
         )}
       </ul>
     </section>
+  );
+}
+
+/**
+ * Карточка счёта (блок 5). Скачивание — настоящая ссылка с download:
+ * браузер сохраняет файл, не переходя на него. URL счёта — Vite-импорт,
+ * а не invoice.url из JSON (decisions.md: base './' ломает абсолютные
+ * пути). Сумма печатается formatMoneyExact — счёт всегда с копейками.
+ *
+ * Фикс 49: карточка рендерится из ИСХОДНОЙ заявки (baseOrder), а не из
+ * сценарной — PDF статический и всегда описывает исходную заявку
+ * (131 786,00 руб., «не оплачено»). Сумма/статус из сценарной заявки
+ * расходились бы со скачанным файлом в 4 сценариях из 5. В не-текущих
+ * сценариях — явная пометка, что счёт по исходной заявке.
+ */
+export function InvoiceCard({
+  invoice,
+  order,
+  baseOrder,
+}: {
+  invoice: Order['invoice'];
+  order: Order;
+  baseOrder: Order;
+}) {
+  const isCurrent = order === baseOrder;
+  return (
+    <section className="invoice-card" aria-label="Счёт на оплату">
+      <h2>Счёт</h2>
+      <dl className="invoice-card__list">
+        <div>
+          <dt>Номер</dt>
+          <dd>{invoice.number}</dd>
+        </div>
+        <div>
+          <dt>Сумма</dt>
+          <dd>{formatMoneyExact(estimatedTotalKopecks(baseOrder.items))}</dd>
+        </div>
+        <div>
+          <dt>Статус</dt>
+          <dd>{baseOrder.paymentStatus === 'paid' ? 'оплачен' : 'ожидает оплаты'}</dd>
+        </div>
+      </dl>
+      <a className="invoice-card__download" href={invoiceUrl} download={invoice.filename}>
+        Скачать счёт (PDF)
+      </a>
+      {!isCurrent && (
+        <p className="invoice-card__demo-note">
+          Счёт выписан по исходной заявке — демо-сценарий показывает другое состояние, сумма и статус счёта не меняются.
+        </p>
+      )}
+      {invoice.isTraining && (
+        <p className="invoice-card__note">{invoice.note ?? 'Учебный счёт. Не для реальных платежей.'}</p>
+      )}
+    </section>
+  );
+}
+
+// ---- Блок 4: статусы ----
+
+import { PROCESSING_STAGES, deriveProcessingStage, type ProcessingState, type StageOverride } from './orderStatus';
+import { SCENARIOS, type Scenario } from './scenarios';
+
+/**
+ * Таймлайн обработки: все 5 этапов, пройденные/активный/впереди.
+ * Этап вычисляется из данных заявки (deriveProcessingStage) — не хранится
+ * в UI-состоянии. Оплата НЕ на таймлайне: бриф требует отличать обработку
+ * от оплаты, оплата показана отдельно (OrderSummary paymentStatus).
+ *
+ * override (фикс 39, вариант Б): сценарий «Оплачено» меняет текст ready на
+ * «Счёт оплачен — заявка закрыта» и снимает «сейчас» — этап завершён, а не
+ * активен; оплаченная заявка не предлагает «скачать и оплатить».
+ */
+export function ProcessingTimeline({ order, override }: { order: Order; override?: StageOverride }) {
+  const state: ProcessingState = deriveProcessingStage(order.processedCount, order.totalCount, order.processingStage);
+  return (
+    <section className="timeline" aria-label="Этапы обработки заявки">
+      <h2>Что происходит с заявкой</h2>
+      <ol className="timeline__list" aria-label="Этапы обработки заявки">
+        {PROCESSING_STAGES.map((stage, i) => {
+          const overridden = override?.stageId === stage.id;
+          const label = overridden && override.label ? override.label : stage.label;
+          const desc = overridden ? override.description : stage.description;
+          // С override-этапом (оплачено) «сейчас» не ставится: этап завершён.
+          const isCurrent = i === state.currentIndex && !overridden;
+          const cls =
+            i < state.currentIndex || overridden
+              ? ' timeline__step--done'
+              : isCurrent
+                ? ' timeline__step--current'
+                : '';
+          // a11y (нит 45): aria-current="step" — у текущего этапа таймлайна.
+          // С override (оплачено) текущего этапа нет — атрибут не ставится.
+          return (
+            <li key={stage.id} className={`timeline__step${cls}`} aria-current={isCurrent ? 'step' : undefined}>
+              <span className="timeline__marker" aria-hidden="true" />
+              <div className="timeline__text">
+                <p className="timeline__label">{label}</p>
+                <p className="timeline__desc">{desc}</p>
+              </div>
+              {isCurrent && <span className="timeline__now">сейчас</span>}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+/**
+ * «Просмотр сценариев» (решение (А) из decisions.md): проверяющий пощёлкает
+ * все состояния без devtools. Спрятан в <details> — по умолчанию закрыт,
+ * не мешает сценарию покупателя; внутри честная пометка «демо-режим».
+ * Выбор сценария поднимает состояние наверх (App) — страницу рендерит
+ * сценарная заявка целиком, а не кусочки.
+ */
+export function ScenarioPicker({ activeId, onPick }: { activeId: string; onPick: (scenario: Scenario) => void }) {
+  const active = SCENARIOS.find((s) => s.id === activeId);
+  return (
+    <details className="scenario-picker">
+      <summary>
+        Просмотр сценариев
+        {active && active.id !== 'current' && <span className="scenario-picker__badge">демо-режим</span>}
+      </summary>
+      {active && <p className="scenario-picker__desc">{active.description}</p>}
+      <div className="scenario-picker__buttons" role="group" aria-label="Выбор сценария">
+        {SCENARIOS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            className={`scenario-picker__btn${s.id === activeId ? ' scenario-picker__btn--active' : ''}`}
+            aria-pressed={s.id === activeId}
+            onClick={() => onPick(s)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      <p className="scenario-picker__note">Демо-режим прототипа: данные сценария не сохраняются.</p>
+    </details>
   );
 }

@@ -5,7 +5,9 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { OrderSummary } from './components';
 import { Root, RootTree } from './Root';
 import { estimatedTotalKopecks, loadDemoOrder, loadOrder, type Order, type OrderItem } from './data';
-import { formatMoney } from './format';
+import { formatMoney, formatMoneyExact } from './format';
+import { deriveProcessingStage } from './orderStatus';
+import { SCENARIOS } from './scenarios';
 
 const order = loadDemoOrder();
 
@@ -44,7 +46,9 @@ describe('App (блок 2: каркас страницы)', () => {
 
   it('итог показан в рублях и равен сумме из данных (131 786 ₽)', () => {
     render(<App order={order} />);
-    expect(screen.getByText(/131[\s\u00a0]786/)).toBeInTheDocument();
+    // Сумма видна дважды: в сводке (formatMoney) и в счёте (formatMoneyExact,
+    // блок 5) — проверяем обе.
+    expect(screen.getAllByText(/131[\s\u00a0]786/).length).toBe(2);
   });
 
   it('итог помечен как предварительный с прогрессом подбора', () => {
@@ -296,5 +300,229 @@ describe('loadOrder: валидация при загрузке (решение 
   it('итог на странице считается из позиций: estimatedTotal совпадает с totalKopecks', () => {
     // Кросс-чек: если кто-то правит JSON-итог мимо позиций, тест падает.
     expect(estimatedTotalKopecks(order.items)).toBe(order.totalKopecks);
+  });
+});
+
+describe('Блок 4: статусы', () => {
+  it('таймлайн показывает все 5 этапов обработки', () => {
+    render(<App order={order} />);
+    expect(screen.getByRole('list', { name: 'Этапы обработки заявки' }).children).toHaveLength(5);
+    // Названия из PROCESSING_STAGES видны (этап «Готов к оплате» встречается
+    // и в кнопке сценария — проверяем таймлайн по роли).
+    expect(screen.getByText('Заявка получена')).toBeInTheDocument();
+    expect(screen.getByText('Подбор товаров')).toBeInTheDocument();
+    const timeline = screen.getByRole('list', { name: 'Этапы обработки заявки' });
+    expect(timeline.textContent).toContain('Готов к оплате');
+  });
+
+  it('при 9 из 10 текущий этап — «Подбор товаров», этап «сейчас» на нём', () => {
+    render(<App order={order} />);
+    const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
+    const current = Array.from(steps).find((li) => li.className.includes('--current'));
+    expect(current).not.toBeUndefined();
+    expect(current!.textContent).toContain('Подбор товаров');
+    expect(screen.getByText('сейчас')).toBeInTheDocument();
+  });
+
+  it('обработка и оплата различены: «Оплата: не оплачено» вне таймлайна', () => {
+    render(<App order={order} />);
+    // Оплата — отдельная строка сводки, не этап таймлайна.
+    expect(screen.getByText(/Оплата: не оплачено/)).toBeInTheDocument();
+    const timeline = screen.getByRole('list', { name: 'Этапы обработки заявки' });
+    expect(timeline.textContent).not.toContain('Оплата');
+    // Ни один этап не называется про оплату.
+    expect(timeline.textContent).not.toContain('оплачено');
+  });
+
+  it('сценарий «Оплачено»: оплата «оплачено», ready завершён без «сейчас» (фикс 39)', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} />);
+    // Открыть details, нажать кнопку сценария.
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Оплачено' }));
+    expect(screen.getByText(/Оплата: оплачено/)).toBeInTheDocument();
+    // Противоречия «оплачено → можно скачать и оплатить» нет (фикс 39):
+    // описание ready переопределено, «сейчас» на нём не стоит.
+    const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
+    const ready = Array.from(steps).find((li) => li.textContent?.includes('Готов к оплате'));
+    expect(ready!.textContent).toContain('Счёт оплачен — заявка закрыта');
+    expect(ready!.textContent).not.toContain('можно скачать и оплатить');
+    expect(ready!.className).toContain('--done');
+    expect(ready!.textContent).not.toContain('сейчас');
+    expect(screen.queryByText('сейчас')).toBeNull(); // все этапы завершены
+  });
+
+  it('сценарий «Согласование»: этап из явного processingStage, не из позиций', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Согласование' }));
+    const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
+    const current = Array.from(steps).find((li) => li.className.includes('--current'));
+    expect(current!.textContent).toContain('Согласование');
+    // Бейдж демо-режима виден при не-текущем сценарии.
+    expect(screen.getByText('демо-режим')).toBeInTheDocument();
+  });
+
+  it('сценарий «Всё подобрано»: 10/10, pending-вида нет, итог вырос', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Всё подобрано' }));
+    expect(screen.getByText(/Все 10 позиций подобраны/)).toBeInTheDocument();
+    // Сумма выросла только в сводке: карточка счёта всегда по исходной
+    // заявке (фикс 49 — PDF статический), 133 606 в счёте не появляется.
+    expect(screen.getAllByText(/133[\s\u00a0]606/).length).toBe(1);
+    expect(document.querySelectorAll('.item--pending')).toHaveLength(0);
+  });
+
+  it('сценарии проходят guard: каждая сборка валидна и согласована (фикс 40)', () => {
+    for (const s of SCENARIOS) {
+      const built = structuredClone(s.build(order));
+      // Валидна (guard не бросает)…
+      const loaded = loadOrder(built);
+      // …и согласована: этап из данных совпадает с ожиданием сценария.
+      const stage = deriveProcessingStage(loaded.processedCount, loaded.totalCount, loaded.processingStage);
+      expect(stage.current).toBe(
+        s.id === 'current' ? 'picking' : s.id === 'all-matched' ? 'offer' : s.id === 'approval' ? 'approval' : 'ready',
+      );
+    }
+  });
+
+  it('явный этап, противоречащий позициям, — throw (фикс 40)', () => {
+    const broken = structuredClone(order) as unknown as Record<string, unknown>;
+    broken.processingStage = 'received'; // а подобрано 9 из 10
+    expect(() => loadOrder(broken)).toThrow(/противоречит подбору/);
+    const broken2 = structuredClone(order) as unknown as Record<string, unknown>;
+    broken2.processingStage = 'ready'; // тоже при 9/10
+    expect(() => loadOrder(broken2)).toThrow(/противоречит подбору/);
+  });
+});
+
+describe('orderStatus: deriveProcessingStage (блок 4)', () => {
+  it('0 из N → received', () => {
+    expect(deriveProcessingStage(0, 10).current).toBe('received');
+  });
+  it('9 из 10 → picking', () => {
+    expect(deriveProcessingStage(9, 10).current).toBe('picking');
+  });
+  it('10 из 10 → offer', () => {
+    expect(deriveProcessingStage(10, 10).current).toBe('offer');
+  });
+  it('явный этап старше вывода: approval при 10/10', () => {
+    expect(deriveProcessingStage(10, 10, 'approval').current).toBe('approval');
+  });
+  it('processedCount > totalCount — бросает', () => {
+    expect(() => deriveProcessingStage(11, 10)).toThrow(/вне диапазона/);
+  });
+  it('неизвестный явный этап — бросает', () => {
+    expect(() => deriveProcessingStage(9, 10, 'garbage' as never)).toThrow(/неизвестный этап/);
+  });
+});
+
+describe('Блок 5: счёт', () => {
+  it('карточка счёта: номер, сумма с копейками, статус', () => {
+    render(<App order={order} />);
+    expect(screen.getByText('DEMO-853933')).toBeInTheDocument();
+    // Сумма счёта печатается с копейками (formatMoneyExact): 131 786,00 ₽.
+    // Сверяем именно dd с суммой — в карточке есть и dd с номером.
+    const dds = document.querySelectorAll('.invoice-card dd');
+    const amount = Array.from(dds).find((el) => el.textContent!.includes('₽'));
+    expect(amount!.textContent).toBe(formatMoneyExact(estimatedTotalKopecks(order.items)));
+    expect(amount!.textContent).toContain(',00');
+    expect(screen.getByText('ожидает оплаты')).toBeInTheDocument();
+  });
+
+  it('фикс 49: в сценарии «Оплачено» карточка показывает сумму и статус ИСХОДНОЙ заявки — как в PDF', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Оплачено' }));
+    // Сводка (сценарная) показывает «оплачено», карточка счёта — «ожидает
+    // оплаты»: PDF статический и всегда описывает исходную заявку.
+    expect(screen.getByText(/Оплата: оплачено/)).toBeInTheDocument();
+    expect(screen.getByText('ожидает оплаты')).toBeInTheDocument();
+    // Сумма в карточке — исходная 131 786,00, не сценарная 133 606,00.
+    const dds = document.querySelectorAll('.invoice-card dd');
+    const amount = Array.from(dds).find((el) => el.textContent!.includes('₽'));
+    expect(amount!.textContent).toBe(formatMoneyExact(13_178_600));
+    // Пометка демо на месте.
+    expect(screen.getByText(/Счёт выписан по исходной заявке/)).toBeInTheDocument();
+  });
+
+  it('фикс 49: в сценарии «Всё подобрано» сумма счёта не растёт, пометка демо видна', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Всё подобрано' }));
+    // Сводка выросла до 133 606, счёт остался 131 786,00.
+    expect(screen.getAllByText(/133[\s\u00a0]606/).length).toBe(1); // только сводка
+    const dds = document.querySelectorAll('.invoice-card dd');
+    const amount = Array.from(dds).find((el) => el.textContent!.includes('₽'));
+    expect(amount!.textContent).toBe(formatMoneyExact(13_178_600));
+    expect(screen.getByText(/Счёт выписан по исходной заявке/)).toBeInTheDocument();
+  });
+
+  it('в исходном сценарии пометки демо у счёта нет', () => {
+    render(<App order={order} />);
+    expect(screen.queryByText(/Счёт выписан по исходной заявке/)).toBeNull();
+  });
+
+  it('кнопка «Скачать счёт (PDF)» — ссылка с download и учебным именем файла', () => {
+    render(<App order={order} />);
+    const link = screen.getByRole('link', { name: 'Скачать счёт (PDF)' });
+    // URL — Vite-импорт: в тестовом окружении это путь ассета, не JSON-URL.
+    expect(link.getAttribute('href')).not.toBe('/materials/invoice-demo.pdf');
+    expect(link.getAttribute('download')).toBe('invoice-demo.pdf');
+  });
+
+  it('сумма счёта всегда с 2 знаками, цена позиции — без хвостовых нулей', () => {
+    // formatMoney: у круглой суммы копейки не печатаются (стиль прайса)…
+    expect(formatMoney(100_00)).toBe('100\xa0₽');
+    // …formatMoneyExact — печатаются (стиль счёта).
+    expect(formatMoneyExact(100_00)).toBe('100,00\xa0₽');
+    expect(formatMoneyExact(13_178_600)).toBe('131\u00a0786,00\xa0₽');
+    // formatMoney при дробных копейках их печатает (maximumFractionDigits: 2):
+    expect(formatMoney(100_50)).toBe('100,5\xa0₽');
+    expect(formatMoneyExact(100_50)).toBe('100,50\xa0₽');
+  });
+
+  it('учебная пометка счёта видна', () => {
+    render(<App order={order} />);
+    expect(screen.getByText('Учебный счёт. Не для реальных платежей.')).toBeInTheDocument();
+  });
+});
+
+describe('Блок 5: a11y (ниты 36/45)', () => {
+  it('текущий этап таймлайна помечен aria-current="step" (нит 45)', () => {
+    render(<App order={order} />);
+    const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
+    const marked = Array.from(steps).filter((li) => li.getAttribute('aria-current') === 'step');
+    expect(marked).toHaveLength(1);
+    expect(marked[0].textContent).toContain('Подбор товаров');
+  });
+
+  it('в сценарии «Оплачено» aria-current нет ни у одного этапа', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(<App order={order} />);
+    await user.click(screen.getByText('Просмотр сценариев'));
+    await user.click(screen.getByRole('button', { name: 'Оплачено' }));
+    const steps = screen.getByRole('list', { name: 'Этапы обработки заявки' }).children;
+    expect(Array.from(steps).filter((li) => li.getAttribute('aria-current') === 'step')).toHaveLength(0);
+  });
+
+  it('каждая строка позиции именована aria-labelledby (нит 36)', () => {
+    render(<App order={order} />);
+    const rows = document.querySelectorAll('.order-items__list > li');
+    expect(rows).toHaveLength(10);
+    for (const row of rows) {
+      const labelledby = row.getAttribute('aria-labelledby');
+      expect(labelledby).not.toBeNull();
+      const nameEl = document.getElementById(labelledby!);
+      // Именующий элемент — реальный текст названия позиции в этой строке.
+      expect(nameEl).not.toBeNull();
+      expect(row.textContent).toContain(nameEl!.textContent);
+      expect(nameEl!.textContent?.length ?? 0).toBeGreaterThan(3);
+    }
   });
 });
